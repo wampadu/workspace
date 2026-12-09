@@ -28,11 +28,58 @@ jobs:
           p = Path('build/site/index.html')
           html = p.read_text(encoding='utf-8')
           assert 'id="webframe"' in html and '</body>' in html
+          import re
+          note_update = r'''
+          function addNotes(){
+            const field=$('taskInput'), start=field.selectionStart, end=field.selectionEnd, name=field.value.slice(start,end).trim();
+            if(!name){toast('Highlight the text you want to turn into a note first.');field.focus();return}
+            tasks.push({id:noteId(),name,done:false});
+            field.value=field.value.slice(0,start)+field.value.slice(end);
+            field.setSelectionRange(start,start);field.oninput();save('tasks',tasks);renderTasks()
+          }
+          $('addNotes').textContent='Make selected note';
+          $('taskInput').placeholder='Write freely, highlight a section, then Make selected note.';
+          '''
+          layout_update = r'''
+          const grid=document.querySelector('.grid'),panels=[...grid.querySelectorAll('.panel')];
+          let layout=read('layout',{x:50,y:50,order:[0,1,2,3]});
+          const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+          const branch=(axis,ratio,a,b)=>({axis,ratio,a,b});
+          function leaves(t){return Number.isInteger(t)?[t]:t&&typeof t==='object'?[...leaves(t.a),...leaves(t.b)]:[]}
+          function validTree(t,d=0){if(d>5)return false;if(Number.isInteger(t))return t>=0&&t<4;return !!t&&['x','y'].includes(t.axis)&&Number.isFinite(t.ratio)&&validTree(t.a,d+1)&&validTree(t.b,d+1)}
+          function defaultTree(l){let o=l?.order;if(!Array.isArray(o)||o.length!==4||new Set(o).size!==4||o.some(i=>!Number.isInteger(i)||i<0||i>3))o=[0,1,2,3];let x=clamp(Number(l?.x)||50,20,80)/100,y=clamp(Number(l?.y)||50,20,80)/100;return branch('y',y,branch('x',x,o[0],o[1]),branch('x',x,o[2],o[3]))}
+          function ensureLayout(){if(!layout||typeof layout!=='object')layout={};if(!validTree(layout.tree)||new Set(leaves(layout.tree)).size!==4||leaves(layout.tree).length!==4)layout.tree=defaultTree(layout);layout.order=leaves(layout.tree)}
+          let layoutEdit=false,dragPanel=null,dragTarget=null,dragZone=null;
+          const layer=document.createElement('div');layer.className='layout-handles';grid.append(layer);
+          const mark=document.createElement('div');mark.className='layout-marker';grid.append(mark);
+          const toggle=document.createElement('button');toggle.type='button';toggle.textContent='Arrange panels';toggle.onclick=()=>{layoutEdit=!layoutEdit;grid.classList.toggle('layout-edit',layoutEdit);toggle.textContent=layoutEdit?'Finish layout':'Arrange panels';drawLayout()};document.querySelector('header .header-right')?.prepend(toggle);
+          const resetLayout=document.createElement('button');resetLayout.type='button';resetLayout.textContent='Reset layout';resetLayout.hidden=true;resetLayout.onclick=()=>{layout={x:50,y:50,order:[0,1,2,3]};drawLayout();save('layout',layout)};toggle.after(resetLayout);
+          function place(el,x,y,w,h){Object.assign(el.style,{left:x+'px',top:y+'px',width:Math.max(0,w)+'px',height:Math.max(0,h)+'px'})}
+          function drawLayout(){ensureLayout();resetLayout.hidden=!layoutEdit;const mobile=innerWidth<=730;grid.classList.toggle('free-layout',!mobile||layoutEdit);if(mobile&&!layoutEdit){panels.forEach((p,i)=>{p.style.cssText='';p.style.order=layout.order.indexOf(i)});layer.replaceChildren();return}const w=grid.clientWidth,h=grid.clientHeight;layer.replaceChildren();
+           function render(t,x,y,w,h){if(Number.isInteger(t)){place(panels[t],x,y,w,h);return}const axis=t.axis,gap=8,len=(axis==='x'?w:h)-gap;const size=Math.max(0,len);const min=Math.min(.35,80/Math.max(1,size));const a=size*clamp(t.ratio,min,1-min);const handle=document.createElement('div');handle.className='layout-split '+axis;handle.title='Drag to resize';layer.append(handle);
+           if(axis==='x'){render(t.a,x,y,a,h);render(t.b,x+a+gap,y,size-a,h);place(handle,x+a,y,gap,h)}else{render(t.a,x,y,w,a);render(t.b,x,y+a+gap,w,size-a);place(handle,x,y+a,w,gap)}
+           handle.onpointerdown=e=>{if(!layoutEdit)return;e.preventDefault();const rect=grid.getBoundingClientRect(),start=axis==='x'?x:y;const move=ev=>{t.ratio=clamp(((axis==='x'?ev.clientX-rect.left:ev.clientY-rect.top)-start)/Math.max(1,size),min,1-min);drawLayout()};const end=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',end);window.removeEventListener('pointercancel',end);save('layout',layout)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',end,{once:true});window.addEventListener('pointercancel',end,{once:true})}}
+           render(layout.tree,8,8,w-16,h-16)
+          }
+          function removeLeaf(t,id){if(Number.isInteger(t))return t===id?null:t;let a=removeLeaf(t.a,id),b=removeLeaf(t.b,id);return a===null?b:b===null?a:{...t,a,b}}
+          function replaceLeaf(t,id,v){return Number.isInteger(t)?(t===id?v:t):{...t,a:replaceLeaf(t.a,id,v),b:replaceLeaf(t.b,id,v)}}
+          function swapLeaves(t,a,b){return Number.isInteger(t)?(t===a?b:t===b?a:t):{...t,a:swapLeaves(t.a,a,b),b:swapLeaves(t.b,a,b)}}
+          function targetAt(x,y){dragTarget=null;dragZone=null;mark.style.display='none';for(let i=0;i<panels.length;i++){if(i===dragPanel)continue;const r=panels[i].getBoundingClientRect();if(x<r.left||x>r.right||y<r.top||y>r.bottom)continue;let u=(x-r.left)/r.width,v=(y-r.top)/r.height;let edges=[['left',u],['right',1-u],['top',v],['bottom',1-v]].sort((a,b)=>a[1]-b[1]);dragTarget=i;dragZone=edges[0][1]<.27?edges[0][0]:'center';const b=grid.getBoundingClientRect();let xx=r.left-b.left,yy=r.top-b.top,ww=r.width,hh=r.height;if(dragZone==='left')ww/=2;if(dragZone==='right'){ww/=2;xx+=ww}if(dragZone==='top')hh/=2;if(dragZone==='bottom'){hh/=2;yy+=hh}place(mark,xx,yy,ww,hh);mark.style.display='block';break}}
+          panels.forEach((panel,i)=>{const bar=panel.querySelector('.bar');bar.draggable=false;bar.addEventListener('pointerdown',e=>{if(!layoutEdit||e.target.closest('button,a,input,select'))return;e.preventDefault();dragPanel=i;bar.setPointerCapture(e.pointerId);grid.classList.add('layout-dragging');const move=ev=>targetAt(ev.clientX,ev.clientY);const end=ev=>{bar.removeEventListener('pointermove',move);bar.removeEventListener('pointerup',end);bar.removeEventListener('pointercancel',cancel);if(ev.type==='pointerup'){targetAt(ev.clientX,ev.clientY);if(dragTarget!==null){if(dragZone==='center')layout.tree=swapLeaves(layout.tree,i,dragTarget);else{const axis=['left','right'].includes(dragZone)?'x':'y',first=['left','top'].includes(dragZone);layout.tree=replaceLeaf(removeLeaf(layout.tree,i),dragTarget,branch(axis,1/2,first?i:dragTarget,first?dragTarget:i))}drawLayout();save('layout',layout)}}dragPanel=null;dragTarget=null;mark.style.display='none';grid.classList.remove('layout-dragging')};const cancel=end;bar.addEventListener('pointermove',move);bar.addEventListener('pointerup',end);bar.addEventListener('pointercancel',cancel)})});
+          window.addEventListener('resize',drawLayout);drawLayout();
+          '''
+          note_start = html.index('function addNotes(){')
+          note_end = html.index("$('addNotes').onclick=addNotes;", note_start)
+          html = html[:note_start] + note_update + html[note_end:]
+          layout_start = html.index("const grid=document.querySelector('.grid'),panels=")
+          layout_end = html.index("window.addEventListener('resize',drawLayout);drawLayout();", layout_start) + len("window.addEventListener('resize',drawLayout);drawLayout();")
+          html = html[:layout_start] + layout_update + html[layout_end:]
+          html = html.replace('</head>', '<style>.grid.free-layout{display:block!important;position:relative;height:calc(100dvh - 45px);min-height:580px;padding:0;overflow:hidden}.grid.free-layout>.panel{position:absolute;min-height:0!important}.layout-handles{position:absolute;inset:0;pointer-events:none;z-index:4}.layout-split{position:absolute;pointer-events:none;touch-action:none}.layout-edit .layout-split{pointer-events:auto;background:var(--line)}.layout-split.x{cursor:col-resize}.layout-split.y{cursor:row-resize}.layout-marker{display:none;position:absolute;z-index:9;pointer-events:none;background:#6264a755;border:2px solid var(--accent);border-radius:6px}.layout-edit .bar{touch-action:none;cursor:grab}.layout-dragging iframe,.layout-edit iframe{pointer-events:none}.layout-edit .panel{outline:1px dashed var(--accent)}@media(max-width:730px){.grid.free-layout{height:calc(100dvh - 45px);min-height:760px}.grid:not(.free-layout)>.panel{position:static}}</style></head>', 1)
           addon = r'''<script>
           document.addEventListener('DOMContentLoaded',()=>{
            const old=document.getElementById('webframe'),panel=old?.closest('.panel');if(!panel)return;
-           const bar=panel.querySelector('.bar'),content=old.parentElement,form=panel.querySelector('.browserbar'),foot=panel.querySelector('.browserfoot'),key='workspace:cloudGatewayUrl:v1';
-           const fallback='https://making-produces-exciting-begin.trycloudflare.com/';
+           const bar=panel.querySelector('.bar'),content=old.parentElement,form=panel.querySelector('.browserbar'),foot=panel.querySelector('.browserfoot'),key='workspace:cloudGatewayUrl:v2';
+           const fallback='https://workspace-browser.minai.ca/';
            let url=fallback;try{url=localStorage.getItem(key)||fallback}catch{}
            function normalize(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password)throw Error();if(u.hash||u.search)throw Error();return u.href}
            try{url=normalize(url)}catch{url=fallback}
@@ -52,5 +99,6 @@ jobs:
           path: build/site
       - uses: actions/deploy-pages@v4
         id: deployment
+
 
         
