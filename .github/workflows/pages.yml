@@ -31,17 +31,17 @@ jobs:
           addon = r'''<script>
           document.addEventListener('DOMContentLoaded',()=>{
            const old=document.getElementById('webframe'),panel=old?.closest('.panel');if(!panel)return;
-           const bar=panel.querySelector('.bar'),content=old.parentElement,form=panel.querySelector('.browserbar'),foot=panel.querySelector('.browserfoot'),key='workspace:cloudBrowserUrl';
-           const fallback='https://yale-affiliated-riverside-tourist.trycloudflare.com/vnc.html?autoconnect=true&resize=scale';
+           const bar=panel.querySelector('.bar'),content=old.parentElement,form=panel.querySelector('.browserbar'),foot=panel.querySelector('.browserfoot'),key='workspace:cloudGatewayUrl:v1';
+           const fallback='https://making-produces-exciting-begin.trycloudflare.com/';
            let url=fallback;try{url=localStorage.getItem(key)||fallback}catch{}
-           function normalize(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password)throw Error();if(u.pathname==='/')u.pathname='/vnc.html';u.searchParams.set('autoconnect','true');u.searchParams.set('resize','scale');return u.href}
+           function normalize(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password)throw Error();if(u.hash||u.search)throw Error();return u.href}
            try{url=normalize(url)}catch{url=fallback}
            const frame=document.createElement('iframe');frame.title='Private cloud browser';frame.referrerPolicy='no-referrer';frame.allow='clipboard-read; clipboard-write; fullscreen';frame.style.cssText='position:absolute;inset:0;width:100%;height:100%;border:0';frame.src=url;
            old.style.display='none';const empty=document.getElementById('browserEmpty');if(empty)empty.style.display='none';content.append(frame);if(form)form.style.display='none';const ext=panel.querySelector('#external');if(ext)ext.style.display='none';
            const actions=document.createElement('div');actions.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';
            function button(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;actions.append(b)}
-           button('Sign in / Open',()=>window.open(url,'_blank','noopener,noreferrer'));button('Reconnect',()=>{frame.src=url});button('Settings',()=>{const v=prompt('Private cloud browser HTTPS URL',url);if(v===null)return;try{url=normalize(v.trim());localStorage.setItem(key,url);frame.src=url}catch{alert('Enter a valid HTTPS URL.')}});
-           bar?.append(actions);if(foot)foot.textContent='Private remote Chromium. If sign-in is blocked in the panel, use Sign in / Open, then Reconnect. Use only on approved devices.';
+           button('Open separately',()=>window.open(url,'_blank','noopener,noreferrer'));button('Reconnect',()=>{frame.src=url});button('Settings',()=>{const v=prompt('Private cloud browser HTTPS URL',url);if(v===null)return;try{url=normalize(v.trim());localStorage.setItem(key,url);frame.src=url}catch{alert('Enter a valid HTTPS URL.')}});
+           bar?.append(actions);if(foot)foot.textContent='Private remote Chromium. Enter your private access key directly in the browser panel. Reconnect if the session disconnects. Settings lets you change the HTTPS gateway address.';
           });
           </script>'''
           p.write_text(html.replace('</body>', addon + '\n</body>', 1), encoding='utf-8')
@@ -52,4 +52,5 @@ jobs:
           path: build/site
       - uses: actions/deploy-pages@v4
         id: deployment
+
         
