@@ -88,25 +88,23 @@ jobs:
           for old, new in teams_sdk_edits:
               assert html.count(old) == 1, 'Teams SDK patch marker missing or ambiguous: ' + old[:100]
               html = html.replace(old, new, 1)
-          addon = r'''<script>
-          document.addEventListener('DOMContentLoaded',()=>{
-           const old=document.getElementById('webframe'),panel=old?.closest('.panel');if(!panel)return;
-           const bar=panel.querySelector('.bar'),content=old.parentElement,form=panel.querySelector('.browserbar'),foot=panel.querySelector('.browserfoot'),key='workspace:cloudGatewayUrl:v2';
-           const fallback='https://workspace-browser.minai.ca/';
-           let url=fallback;try{url=localStorage.getItem(key)||fallback}catch{}
-           function normalize(raw){const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password)throw Error();if(u.hash||u.search)throw Error();return u.href}
-           try{url=normalize(url)}catch{url=fallback}
-           const frame=document.createElement('iframe');frame.title='Private cloud browser';frame.referrerPolicy='no-referrer';frame.allow='clipboard-read; clipboard-write; fullscreen';frame.style.cssText='position:absolute;inset:0;width:100%;height:100%;border:0';frame.src=url;
-           old.style.display='none';const empty=document.getElementById('browserEmpty');if(empty)empty.style.display='none';content.append(frame);if(form)form.style.display='none';const ext=panel.querySelector('#external');if(ext)ext.style.display='none';
-           const actions=document.createElement('div');actions.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap';
-           function button(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;actions.append(b)}
-           button('Open separately',()=>window.open(url,'_blank','noopener,noreferrer'));button('Reconnect',()=>{frame.src=url});button('Settings',()=>{const v=prompt('Private cloud browser HTTPS URL',url);if(v===null)return;try{url=normalize(v.trim());localStorage.setItem(key,url);frame.src=url}catch{alert('Enter a valid HTTPS URL.')}});
-           bar?.append(actions);if(foot)foot.textContent='Private remote Chromium. Enter your private access key directly in the browser panel. Reconnect if the session disconnects. Settings lets you change the HTTPS gateway address.';
-          });
-          </script>'''
+          # Replace the remote browser with direct, consent-based local USB control.
+          addon = '<script defer src="./phone-control.bundle.js"></script>'
           p.write_text(html.replace('</body>', addon + '\n</body>', 1), encoding='utf-8')
           PY
           touch build/site/.nojekyll
+      - name: Build local Android phone control
+        run: |
+          mkdir -p build/phone-deps build/site/licenses
+          cp phone-control.mjs build/phone-deps/phone-control.mjs
+          npm install --prefix build/phone-deps --save-exact --no-audit --no-fund --ignore-scripts @yume-chan/adb@2.6.4 @yume-chan/adb-daemon-webusb@2.3.2 @yume-chan/adb-credential-web@2.1.0 @yume-chan/adb-scrcpy@2.3.2 @yume-chan/scrcpy@2.3.0 @yume-chan/scrcpy-decoder-webcodecs@2.5.3 @yume-chan/stream-extra@2.6.1 esbuild@0.25.12
+          build/phone-deps/node_modules/.bin/esbuild build/phone-deps/phone-control.mjs --bundle --platform=browser --format=iife --target=es2022 --legal-comments=linked --outfile=build/site/phone-control.bundle.js
+          curl --fail --location --retry 3 https://github.com/Genymobile/scrcpy/releases/download/v3.3.3/scrcpy-server-v3.3.3 -o build/site/scrcpy-server-v3.3.3
+          echo '7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0  build/site/scrcpy-server-v3.3.3' | sha256sum -c -
+          curl --fail --location --retry 3 https://raw.githubusercontent.com/Genymobile/scrcpy/v3.3.3/LICENSE -o build/site/licenses/scrcpy-LICENSE.txt
+          for d in build/phone-deps/node_modules/@yume-chan/*; do
+            if [ -f "$d/LICENSE" ]; then cp "$d/LICENSE" "build/site/licenses/$(basename "$d")-LICENSE.txt"; fi
+          done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/site
