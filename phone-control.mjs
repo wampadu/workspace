@@ -46,23 +46,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const view = document.createElement('div');
   view.style.cssText = 'min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:4px;background:#fff;width:100%;height:100%';
   ui.append(view);
-  // Adjustable display shade, scoped to the Browser content. The title and controls stay visible.
-  const shade=document.createElement('div');shade.id='browserWhiteOverlay';shade.setAttribute('aria-hidden','true');
-  shade.style.cssText='position:absolute;inset:0;z-index:20;background:#fff;opacity:0;pointer-events:none;border-radius:inherit';
-  view.append(shade);
+  // Fade the actual phone display without blocking its pointer or keyboard input.
   const shadeControl=document.createElement('label');shadeControl.id='browserOverlayControl';
   shadeControl.style.cssText='margin-left:auto;display:flex;align-items:center;gap:5px;font-size:10px;white-space:nowrap;flex-shrink:0';
-  shadeControl.title='Adjust the white overlay over the Browser display. At nonzero opacity, screen interaction is paused.';
-  const shadeLabel=document.createElement('span');shadeLabel.textContent='Overlay';
+  shadeControl.title='Adjust phone display transparency. Mouse and keyboard remain active.';
+  const shadeLabel=document.createElement('span');shadeLabel.textContent='Transparency';
   const shadeSlider=document.createElement('input');shadeSlider.type='range';shadeSlider.id='browserOverlayOpacity';shadeSlider.min='0';shadeSlider.max='100';shadeSlider.step='1';shadeSlider.value='0';
-  shadeSlider.setAttribute('aria-label','White overlay opacity');shadeSlider.style.cssText='width:65px;min-width:0;margin:0;accent-color:#6264a7;padding:0;cursor:pointer';
+  shadeSlider.setAttribute('aria-label','Phone display transparency');shadeSlider.style.cssText='width:65px;min-width:0;margin:0;accent-color:#6264a7;padding:0;cursor:pointer';
   const shadeValue=document.createElement('span');shadeValue.style.cssText='min-width:28px;text-align:right;font-variant-numeric:tabular-nums';
   function applyShade(){
-    const value=Number(shadeSlider.value);shade.style.opacity=String(value/100);
-    shade.style.pointerEvents=value>0?'auto':'none';
-    shadeValue.textContent=value+'%';shadeSlider.setAttribute('aria-valuetext',value+' percent white');
-    if(value>0&&view.contains(document.activeElement))document.activeElement.blur();
-    if(value>0){deviceFrame.inert=true;if(wirelessFrame)wirelessFrame.inert=true}else{deviceFrame.inert=false;if(wirelessFrame)wirelessFrame.inert=false}
+    const value=Number(shadeSlider.value),opacity=String(1-value/100);
+    deviceFrame.style.opacity=opacity;
+    if(wirelessFrame)wirelessFrame.style.opacity=opacity;
+    shadeValue.textContent=value+'%';shadeSlider.setAttribute('aria-valuetext',value+' percent transparent');
   }
   shadeControl.append(shadeLabel,shadeSlider,shadeValue);bar.append(shadeControl);
   for(const event of ['pointerdown','mousedown','touchstart','dragstart'])shadeControl.addEventListener(event,e=>e.stopPropagation());
