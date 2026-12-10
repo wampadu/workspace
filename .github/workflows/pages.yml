@@ -89,7 +89,10 @@ jobs:
               assert html.count(old) == 1, 'Teams SDK patch marker missing or ambiguous: ' + old[:100]
               html = html.replace(old, new, 1)
           # Replace the remote browser with direct, consent-based local USB control.
-          addon = '<script defer src="./phone-control.bundle.js"></script>'
+          # Content-versioned bundle URL prevents stale cached phone panel JavaScript.
+          import hashlib
+          phone_version = hashlib.sha256(Path('phone-control.mjs').read_bytes()).hexdigest()[:16]
+          addon = f'<script defer src="./phone-control.bundle.{phone_version}.js"></script>'
           p.write_text(html.replace('</body>', addon + '\n</body>', 1), encoding='utf-8')
           PY
           touch build/site/.nojekyll
@@ -98,7 +101,7 @@ jobs:
           mkdir -p build/phone-deps build/site/licenses
           cp phone-control.mjs build/phone-deps/phone-control.mjs
           npm install --prefix build/phone-deps --save-exact --no-audit --no-fund --ignore-scripts @yume-chan/adb@2.6.4 @yume-chan/adb-daemon-webusb@2.3.2 @yume-chan/adb-credential-web@2.1.0 @yume-chan/adb-scrcpy@2.3.2 @yume-chan/scrcpy@2.3.0 @yume-chan/scrcpy-decoder-webcodecs@2.5.3 @yume-chan/stream-extra@2.6.1 esbuild@0.25.12
-          build/phone-deps/node_modules/.bin/esbuild build/phone-deps/phone-control.mjs --bundle --platform=browser --format=iife --target=es2022 --legal-comments=linked --outfile=build/site/phone-control.bundle.js
+          build/phone-deps/node_modules/.bin/esbuild build/phone-deps/phone-control.mjs --bundle --platform=browser --format=iife --target=es2022 --legal-comments=linked --outfile="build/site/phone-control.bundle.$(sha256sum phone-control.mjs | cut -c1-16).js"
           curl --fail --location --retry 3 https://github.com/Genymobile/scrcpy/releases/download/v3.3.3/scrcpy-server-v3.3.3 -o build/site/scrcpy-server-v3.3.3
           echo '7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0  build/site/scrcpy-server-v3.3.3' | sha256sum -c -
           curl --fail --location --retry 3 https://raw.githubusercontent.com/Genymobile/scrcpy/v3.3.3/LICENSE -o build/site/licenses/scrcpy-LICENSE.txt
