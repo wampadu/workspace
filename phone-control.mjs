@@ -34,7 +34,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = label; b.onclick = fn; b.style.cssText='font-size:11px;padding:3px 7px;min-height:24px'; toolbar.append(b); return b;
   }
-  const connect = button('Connect USB', () => void start());
+  const connect = button('Connect USB', openPicker);
   const disconnect = button('Disconnect', () => void stop('Disconnected.'));
   const check = button('Check support', () => status.textContent = support());
   const tango = document.createElement('a');
@@ -81,6 +81,51 @@ document.addEventListener('DOMContentLoaded', () => {
   text.addEventListener('keydown', e=>{if(e.key==='Enter'){e.preventDefault();type.click();}});
   controls.push(text,type);
   let active = null, generation = 0, busy = false, inputChain = Promise.resolve(), stopping = false;
+  const picker=document.createElement('dialog');picker.id='phoneDevicePicker';
+  picker.style.cssText='width:min(340px,90vw);max-width:90vw;padding:14px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#333;box-shadow:0 8px 32px #0002';
+  const pickerTitle=document.createElement('h3');pickerTitle.textContent='Connect Android phone';pickerTitle.style.cssText='margin:0 0 8px;font-size:15px';
+  picker.setAttribute('aria-label','Connect Android phone');
+  const pickerInfo=document.createElement('p');pickerInfo.style.cssText='font-size:12px;line-height:1.4;margin:6px 0;white-space:pre-wrap';
+  const deviceList=document.createElement('div');deviceList.style.cssText='display:grid;gap:6px;margin:8px 0;max-height:180px;overflow:auto';
+  const pickerActions=document.createElement('div');pickerActions.style.cssText='display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end';
+  function pickerButton(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;b.style.cssText='font-size:12px;padding:5px 8px';pickerActions.append(b);return b}
+  const refresh=pickerButton('Refresh',()=>void listDevices());
+  const authorize=pickerButton('Authorize new phone',()=>void authorizeDevice());
+  pickerButton('Cancel',()=>picker.close());
+  picker.append(pickerTitle,pickerInfo,deviceList,pickerActions);panel.append(picker);
+  let listing=0,authorizing=false;
+  async function listDevices(){
+    const request=++listing;deviceList.replaceChildren();pickerInfo.textContent=support();
+    const manager=AdbDaemonWebUsbDeviceManager.BROWSER;
+    const ok=support().startsWith('WebUSB and');
+    authorize.disabled=!ok||authorizing;refresh.disabled=!ok;
+    if(!ok||!manager)return;
+    pickerInfo.textContent='Looking for previously authorized USB phones…';
+    try{
+      const devices=await manager.getDevices();
+      if(request!==listing||!picker.open||!unlocked())return;
+      pickerInfo.textContent=devices.length?'Select an authorized phone to connect.':'No authorized Android phone found in this client. Connect the USB cable, enable USB debugging, and choose Authorize new phone. Teams may not provide a native permission prompt.';
+      for(const device of devices){
+        const b=document.createElement('button');b.type='button';
+        b.textContent=device.raw?.productName||device.name||'Android phone';b.style.cssText='text-align:left;padding:8px;white-space:normal';
+        b.onclick=()=>{if(!unlocked()||busy||active||authorizing)return;picker.close();void start(device)};
+        deviceList.append(b)
+      }
+    }catch(e){if(request===listing&&picker.open)pickerInfo.textContent='Device discovery failed: '+(e?.name||'Error')+'. '+support()}
+  }
+  function openPicker(){if(!unlocked()||busy||stopping||active)return;if(!picker.open)picker.showModal();void listDevices()}
+  async function authorizeDevice(){
+    if(authorizing||!unlocked()||!picker.open||!support().startsWith('WebUSB and'))return;
+    const manager=AdbDaemonWebUsbDeviceManager.BROWSER;if(!manager)return;
+    authorizing=true;authorize.disabled=true;refresh.disabled=true;
+    pickerInfo.textContent='Accept the native USB permission prompt. If none appears, Teams may not support USB authorization in this client.';
+    const timer=setTimeout(()=>{if(picker.open&&authorizing)pickerInfo.textContent='Still waiting for the browser permission prompt. If Teams does not display one, this HTML page cannot grant USB permission itself. Use an approved browser or contact your administrator.'},8000);
+    try{const device=await manager.requestDevice();if(!picker.open||!unlocked())return;if(device){picker.close();void start(device)}else{await listDevices()}}
+    catch(e){if(picker.open)pickerInfo.textContent='USB authorization failed: '+(e?.name||'Error')+'. The host browser must grant permission.'}
+    finally{clearTimeout(timer);authorizing=false;authorize.disabled=!support().startsWith('WebUSB and');refresh.disabled=authorize.disabled}
+  }
+  navigator.usb?.addEventListener('connect',()=>{if(picker.open&&!authorizing)void listDevices()});
+  navigator.usb?.addEventListener('disconnect',()=>{if(picker.open&&!authorizing)void listDevices()});
   function support() {
     if (!window.isSecureContext) return 'USB needs a secure browser context.';
     const policy=document.permissionsPolicy||document.featurePolicy;
@@ -90,7 +135,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'WebUSB and WebCodecs available. Connect your phone and approve the device picker.';
   }
   function updateButtons() {
-    connect.disabled=busy||stopping||!!active||!support().startsWith('WebUSB and');
+    connect.disabled=busy||stopping||!!active;
     disconnect.disabled=stopping||(!busy&&!active);
     controls.forEach(b=>b.disabled=!active?.client?.controller||busy||stopping);
   }
@@ -113,15 +158,15 @@ document.addEventListener('DOMContentLoaded', () => {
     stopping=false;
     if(!active) updateButtons();
   }
-  async function start() {
+  async function start(selectedDevice) {
     if(!unlocked()||busy||stopping||active)return;
     const manager=AdbDaemonWebUsbDeviceManager.BROWSER;
     if(!support().startsWith('WebUSB and')||!manager){status.textContent=support();return;}
     const id=++generation;const s={abort:new AbortController()};active=s;busy=true;
-    updateButtons();status.textContent='Choose your Android phone in the USB picker.';
+    updateButtons();status.textContent='Connecting to selected Android phone…';
     function current(){if(id!==generation||!unlocked())throw new Error('Connection canceled');}
     try {
-      const device=await manager.requestDevice();s.device=device;current();
+      const device=selectedDevice;s.device=device;current();
       if(!device){await stop('No phone selected.');return;}
       status.textContent='Connecting. Unlock the phone and approve USB debugging.';
       const connection=await device.connect();current();
@@ -181,7 +226,7 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
     canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
   }
-  new MutationObserver(()=>{if(!unlocked()&&(active||busy))void stop('Workspace locked. Phone disconnected.');}).observe(document.body,{attributes:true,attributeFilter:['class']});
+  new MutationObserver(()=>{if(!unlocked()){if(picker.open)picker.close();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
   window.addEventListener('pagehide',()=>{if(active||busy)void stop();});
   status.textContent=support();updateButtons();
 });
