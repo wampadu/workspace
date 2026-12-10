@@ -55,7 +55,7 @@ document.addEventListener('DOMContentLoaded', () => {
   shadeControl.title='Adjust the white overlay over the Browser display. At nonzero opacity, screen interaction is paused.';
   const shadeLabel=document.createElement('span');shadeLabel.textContent='Overlay';
   const shadeSlider=document.createElement('input');shadeSlider.type='range';shadeSlider.id='browserOverlayOpacity';shadeSlider.min='0';shadeSlider.max='100';shadeSlider.step='1';shadeSlider.value='0';
-  shadeSlider.setAttribute('aria-label','White overlay opacity');shadeSlider.style.cssText='width:65px;min-width:0;margin:0;accent-color:#777;padding:0;cursor:pointer';
+  shadeSlider.setAttribute('aria-label','White overlay opacity');shadeSlider.style.cssText='width:65px;min-width:0;margin:0;accent-color:#6264a7;padding:0;cursor:pointer';
   const shadeValue=document.createElement('span');shadeValue.style.cssText='min-width:28px;text-align:right;font-variant-numeric:tabular-nums';
   function applyShade(){
     const value=Number(shadeSlider.value);shade.style.opacity=String(value/100);
@@ -99,8 +99,17 @@ document.addEventListener('DOMContentLoaded', () => {
   const text = document.createElement('input');
   text.placeholder = 'Type on phone'; text.autocomplete='off';text.style.cssText='min-width:50px;flex:1;max-width:180px;font-size:11px;padding:3px 6px;min-height:24px';
   nav.append(text);
-  const type = navButton('Send', async c=>{const value=text.value;if(value){await c.injectText(value);text.value='';}});
-  text.addEventListener('keydown', e=>{if(e.key==='Enter'){e.preventDefault();type.click();}});
+  async function sendTypedText(c,pressEnter=false){
+    const value=text.value;
+    if(value){await c.injectText(value);if(text.value===value)text.value='';}
+    if(pressEnter)await key(c,66);
+  }
+  const type=navButton('Send',c=>sendTypedText(c,false));
+  text.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey)return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)void send(c=>sendTypedText(c,true));
+  });
   controls.push(text,type);
   let active = null, generation = 0, busy = false, inputChain = Promise.resolve(), stopping = false;
   const picker=document.createElement('div');picker.id='phoneDevicePicker';picker.hidden=true;picker.setAttribute('role','dialog');picker.setAttribute('aria-modal','false');
