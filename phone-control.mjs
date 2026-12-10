@@ -37,7 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const connect = button('Connect USB', openPicker);
   const disconnect = button('Disconnect', () => void stop('Disconnected.'));
   const check = button('Check support', () => status.textContent = support());
-  const reset = button('Reset', openRecovery); reset.id='phoneReset';
+
   const tango = document.createElement('a');
   tango.href = 'https://app.tangoapp.dev/'; tango.target = '_blank'; tango.rel = 'noopener noreferrer';
   tango.textContent = 'Wireless'; tango.style.fontSize='11px'; toolbar.append(tango);
@@ -127,18 +127,18 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   navigator.usb?.addEventListener('connect',()=>{if(picker.open&&!authorizing)void listDevices()});
   navigator.usb?.addEventListener('disconnect',()=>{if(picker.open&&!authorizing)void listDevices()});
-  const resetDialog=document.createElement('dialog');resetDialog.id='workspaceRecovery';
-  resetDialog.setAttribute('aria-label','Reset Workspace website');
-  resetDialog.style.cssText='width:min(370px,90vw);max-width:90vw;max-height:80vh;overflow:auto;padding:14px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#333;box-shadow:0 8px 32px #0002';
-  const recoveryTitle=document.createElement('h3');recoveryTitle.textContent='Reset Workspace website';recoveryTitle.style.cssText='margin:0 0 8px;font-size:15px';
-  const recoveryStatus=document.createElement('p');recoveryStatus.setAttribute('role','status');recoveryStatus.style.cssText='font-size:11px;line-height:1.35;white-space:pre-wrap';
-  const resetActions=document.createElement('div');resetActions.style.cssText='display:grid;gap:8px';
+  // Website recovery belongs in Workspace Settings, not the phone controls.
+  const recoverySection=document.createElement('section');recoverySection.id='workspaceRecovery';
+  recoverySection.setAttribute('aria-label','Website recovery');
+  recoverySection.style.cssText='border-top:1px solid #ddd;margin:12px 0 10px;padding-top:10px;display:grid;gap:7px';
+  const recoveryTitle=document.createElement('h3');recoveryTitle.textContent='Website recovery';recoveryTitle.style.cssText='margin:0;font-size:13px';
+  const recoveryHelp=document.createElement('div');recoveryHelp.className='muted';recoveryHelp.style.cssText='font-size:11px;line-height:1.35';recoveryHelp.textContent='Applies only to Workspace in this browser or Teams tab. Saved notes, layout, timer, linked account and USB permissions are kept. Reloading may disconnect live mirroring.';
+  const recoveryStatus=document.createElement('div');recoveryStatus.setAttribute('role','status');recoveryStatus.style.cssText='font-size:11px;line-height:1.35;white-space:pre-wrap';
+  const resetActions=document.createElement('div');resetActions.className='row wrap';resetActions.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
   const recoveryButtons=[];let recovering=false;
   function recoveryOption(label,description,fn){
-    const wrap=document.createElement('div');wrap.style.cssText='display:grid;gap:3px';
-    const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='padding:7px 8px;text-align:left;font-size:12px';
-    const desc=document.createElement('div');desc.textContent=description;desc.style.cssText='font-size:11px;color:#555;line-height:1.3';
-    b.onclick=()=>{if(!recovering&&unlocked())void fn()};wrap.append(b,desc);resetActions.append(wrap);recoveryButtons.push(b);return b;
+    const b=document.createElement('button');b.type='button';b.textContent=label;b.title=description;b.setAttribute('aria-label',label);b.style.cssText='font-size:12px;padding:6px 8px';
+    b.onclick=()=>{if(!recovering&&unlocked())void fn()};resetActions.append(b);recoveryButtons.push(b);return b;
   }
   function recoveryBusy(value){recovering=value;for(const b of recoveryButtons)b.disabled=value}
   function reloadFresh(){const u=new URL(location.href);u.searchParams.set('refresh',Date.now().toString(36));location.replace(u.href)}
@@ -182,15 +182,13 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   recoveryOption('Reload Workspace','Refreshes this website with a new URL. Does not remove saved data or USB permissions.',()=>resetWebsite(false));
   recoveryOption('Clear website data & reload','Clears temporary Workspace storage, app-path cookies and app Cache Storage entries where accessible. Keeps notes, layout, timer, linked account and USB permissions.',()=>resetWebsite(true));
-  recoveryOption('Retry Workspace sign-in','Rechecks the existing Gmail and settings sync session without deleting it.',()=>{
-    const b=document.getElementById('retryWorkspaceConnection');if(!b){recoveryStatus.textContent='Sign-in retry unavailable.';return}resetDialog.close();b.click();
-  });
-  recoveryOption('Relink this device','Removes this device’s saved Workspace sign-in only, using the existing confirmation. Requires linking again.',()=>{
-    const b=document.getElementById('relinkWorkspaceDevice');if(!b){recoveryStatus.textContent='Relink unavailable.';return}resetDialog.close();b.click();
-  });
-  const closeRecovery=document.createElement('button');closeRecovery.type='button';closeRecovery.textContent='Close';closeRecovery.style.cssText='margin-top:10px;padding:5px 10px;font-size:12px';closeRecovery.onclick=()=>resetDialog.close();
-  resetDialog.append(recoveryTitle,resetActions,recoveryStatus,closeRecovery);panel.append(resetDialog);
-  function openRecovery(){if(!unlocked()||recovering)return;recoveryStatus.textContent='Applies only to this Workspace website in the current browser or Teams tab. Reloading may disconnect live USB mirroring; your phone data and USB permissions are not erased.';if(!resetDialog.open)resetDialog.showModal()}
+  recoverySection.append(recoveryTitle,recoveryHelp,resetActions,recoveryStatus);
+  const settingsDialog=document.getElementById('settings');
+  if(settingsDialog){
+    const settingsFooter=document.getElementById('closeSettings')?.parentElement;
+    if(settingsFooter?.parentElement===settingsDialog)settingsDialog.insertBefore(recoverySection,settingsFooter);
+    else settingsDialog.append(recoverySection);
+  }
   function support() {
     if (!window.isSecureContext) return 'USB needs a secure browser context.';
     const policy=document.permissionsPolicy||document.featurePolicy;
@@ -291,7 +289,7 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
     canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
   }
-  new MutationObserver(()=>{if(!unlocked()){if(resetDialog.open)resetDialog.close();if(picker.open)picker.close();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
+  new MutationObserver(()=>{if(!unlocked()){if(picker.open)picker.close();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
   window.addEventListener('pagehide',()=>{if(active||busy)void stop();});
   status.textContent=support();updateButtons();
 });
