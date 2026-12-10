@@ -22,38 +22,43 @@ document.addEventListener('DOMContentLoaded', () => {
   const empty = document.getElementById('browserEmpty');
   empty.style.display = 'none';
   const foot = panel.querySelector('.browserfoot');
-  foot.textContent = 'USB · Local screen control · Only connect a personal device on an approved computer.';
+  foot.textContent = 'USB · Local control · Approved computers only.'; foot.style.cssText = 'font-size:10px;padding:2px 6px;line-height:1.2';
   const ui = document.createElement('div');
   ui.id = 'phoneControl';
-  ui.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px;overflow:auto;min-height:0';
+  ui.style.cssText = 'position:absolute;inset:0;display:grid;grid-template-rows:minmax(0,1fr) auto auto auto;gap:3px;padding:3px;overflow:hidden;min-height:0;min-width:0';
   content.append(ui);
   const toolbar = document.createElement('div');
-  toolbar.style.cssText = 'display:flex;align-items:center;gap:5px;flex-wrap:wrap';
-  ui.append(toolbar);
+  toolbar.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:3px;flex-wrap:wrap;min-width:0';
+  // Connection actions follow the phone screen and navigation controls.
   function button(label, fn) {
     const b = document.createElement('button');
-    b.type = 'button'; b.textContent = label; b.onclick = fn; toolbar.append(b); return b;
+    b.type = 'button'; b.textContent = label; b.onclick = fn; b.style.cssText='font-size:11px;padding:3px 7px;min-height:24px'; toolbar.append(b); return b;
   }
   const connect = button('Connect USB', () => void start());
   const disconnect = button('Disconnect', () => void stop('Disconnected.'));
   const check = button('Check support', () => status.textContent = support());
   const tango = document.createElement('a');
   tango.href = 'https://app.tangoapp.dev/'; tango.target = '_blank'; tango.rel = 'noopener noreferrer';
-  tango.textContent = 'Tango (wireless options)'; toolbar.append(tango);
+  tango.textContent = 'Wireless'; tango.style.fontSize='11px'; toolbar.append(tango);
   const status = document.createElement('div');
-  status.setAttribute('role', 'status'); status.style.cssText = 'font-size:12px;line-height:1.35;overflow-wrap:anywhere';
-  ui.append(status);
+  status.setAttribute('role', 'status'); status.style.cssText = 'font-size:10px;line-height:1.2;overflow-wrap:anywhere;text-align:center;max-height:2.4em;overflow:auto';
+  // Status is appended at the bottom.
   const view = document.createElement('div');
-  view.style.cssText = 'flex:1;min-height:120px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:5px;background:var(--surface,#202124)';
+  view.style.cssText = 'min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:4px;background:#161616;width:100%;height:100%';
   ui.append(view);
   const placeholder = document.createElement('div');
   placeholder.style.cssText = 'padding:18px;text-align:center;color:inherit;background:var(--panel,#eee);border-radius:5px;font-size:12px;max-width:260px';
   placeholder.textContent = 'Enable USB debugging on your Android phone, connect a data cable, then choose Connect USB and approve the request on your phone.';
-  view.append(placeholder);
+  const deviceFrame=document.createElement('div');
+  deviceFrame.style.cssText='position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000;max-width:100%;max-height:100%;border-radius:5px';
+  view.append(deviceFrame); deviceFrame.append(placeholder);
+  let screenRatio=9/19.5;
+  function fitScreen(){const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;const width=Math.min(w,h*screenRatio);deviceFrame.style.width=width+'px';deviceFrame.style.height=(width/screenRatio)+'px';}
+  new ResizeObserver(fitScreen).observe(view); fitScreen();
   const nav = document.createElement('div');
-  nav.style.cssText = 'display:flex;gap:5px;align-items:center;justify-content:center;flex-wrap:wrap';
-  ui.append(nav);
-  function navButton(label, fn) {const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>void send(fn);nav.append(b);return b;}
+  nav.style.cssText = 'display:flex;gap:3px;align-items:center;justify-content:center;flex-wrap:wrap;min-width:0';
+  ui.append(nav,toolbar,status);
+  function navButton(label, fn) {const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='font-size:11px;padding:3px 7px;min-height:24px';b.onclick=()=>void send(fn);nav.append(b);return b;}
   const controls = [
     navButton('Back', c=>key(c,4)),
     navButton('Home', c=>key(c,3)),
@@ -61,7 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
     navButton('Rotate', c=>c.rotateDevice()),
   ];
   const text = document.createElement('input');
-  text.placeholder = 'Type on phone'; text.autocomplete='off';text.style.cssText='min-width:60px;flex:1;max-width:240px';
+  text.placeholder = 'Type on phone'; text.autocomplete='off';text.style.cssText='min-width:50px;flex:1;max-width:180px;font-size:11px;padding:3px 6px;min-height:24px';
   nav.append(text);
   const type = navButton('Send', async c=>{const value=text.value;if(value){await c.injectText(value);text.value='';}});
   text.addEventListener('keydown', e=>{if(e.key==='Enter'){e.preventDefault();type.click();}});
@@ -93,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function stop(message='Disconnected.') {
     ++generation; const s=active; active=null; busy=false; stopping=true;
     inputChain=Promise.resolve(); text.value=''; updateButtons();
-    placeholder.hidden=false;
+    placeholder.hidden=false; screenRatio=9/19.5;fitScreen();
     status.textContent=message;
     await cleanup(s);
     stopping=false;
@@ -127,10 +132,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const decoder=new WebCodecsVideoDecoder({codec:video.metadata.codec,renderer});s.decoder=decoder;
       const canvas=renderer.canvas;s.canvas=canvas;
       canvas.tabIndex=0;canvas.setAttribute('aria-label','Live phone screen');
-      canvas.style.cssText='display:block;max-width:100%;max-height:100%;width:auto;height:auto;touch-action:none;outline-offset:-2px;object-fit:contain';
-      placeholder.hidden=true;view.append(canvas);bindInput(s,canvas);
+      canvas.style.cssText='display:block;width:100%;height:100%;max-width:100%;max-height:100%;touch-action:none;outline-offset:-2px;object-fit:contain;background:#000';
+      placeholder.hidden=true;deviceFrame.append(canvas);fitScreen();bindInput(s,canvas);
       busy=false;updateButtons();status.textContent='Connected over USB · waiting for video.';
-      decoder.sizeChanged(()=>{if(active===s)status.textContent='Connected over USB · click the screen to control.';});
+      decoder.sizeChanged(()=>{if(active===s){if(decoder.width&&decoder.height){screenRatio=decoder.width/decoder.height;fitScreen();}status.textContent='USB connected';}});
       void video.stream.pipeTo(decoder.writable,{signal:s.abort.signal}).then(()=>{if(active===s)void stop('Screen stream ended.');}).catch(e=>{if(active===s)void stop('Screen stream stopped: '+(e?.name||'Error'));});
       void s.client.exited.then(()=>{if(active===s)void stop('Phone disconnected or screen server exited.');}).catch(()=>{if(active===s)void stop('Phone connection closed.');});
       void s.adb.disconnected.then(()=>{if(active===s)void stop('USB disconnected.');}).catch(()=>{if(active===s)void stop('USB connection closed.');});
