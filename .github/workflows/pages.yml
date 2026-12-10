@@ -42,18 +42,19 @@ jobs:
           '''
           layout_update = r'''
           const grid=document.querySelector('.grid'),panels=[...grid.querySelectorAll('.panel')];
-          let layout=read('layout',{x:50,y:50,order:[0,1,2,3]});
+          let layout=read('layout',null);
           const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
           const branch=(axis,ratio,a,b)=>({axis,ratio,a,b});
           function leaves(t){return Number.isInteger(t)?[t]:t&&typeof t==='object'?[...leaves(t.a),...leaves(t.b)]:[]}
           function validTree(t,d=0){if(d>5)return false;if(Number.isInteger(t))return t>=0&&t<4;return !!t&&['x','y'].includes(t.axis)&&Number.isFinite(t.ratio)&&validTree(t.a,d+1)&&validTree(t.b,d+1)}
-          function defaultTree(l){let o=l?.order;if(!Array.isArray(o)||o.length!==4||new Set(o).size!==4||o.some(i=>!Number.isInteger(i)||i<0||i>3))o=[0,1,2,3];let x=clamp(Number(l?.x)||50,20,80)/100,y=clamp(Number(l?.y)||50,20,80)/100;return branch('y',y,branch('x',x,o[0],o[1]),branch('x',x,o[2],o[3]))}
+          function phoneDefaultTree(){return branch('x',.68,branch('y',.30,0,branch('y',.39,1,2)),3)}
+          function defaultTree(l){if(!l||!Array.isArray(l.order)||((Number(l.x)||50)===50&&(Number(l.y)||50)===50&&l.order.join(',')==='0,1,2,3'))return phoneDefaultTree();let o=l?.order;if(!Array.isArray(o)||o.length!==4||new Set(o).size!==4||o.some(i=>!Number.isInteger(i)||i<0||i>3))o=[0,1,2,3];let x=clamp(Number(l?.x)||50,20,80)/100,y=clamp(Number(l?.y)||50,20,80)/100;return branch('y',y,branch('x',x,o[0],o[1]),branch('x',x,o[2],o[3]))}
           function ensureLayout(){if(!layout||typeof layout!=='object')layout={};if(!validTree(layout.tree)||new Set(leaves(layout.tree)).size!==4||leaves(layout.tree).length!==4)layout.tree=defaultTree(layout);layout.order=leaves(layout.tree)}
           let layoutEdit=false,dragPanel=null,dragTarget=null,dragZone=null;
           const layer=document.createElement('div');layer.className='layout-handles';grid.append(layer);
           const mark=document.createElement('div');mark.className='layout-marker';grid.append(mark);
           const toggle=document.createElement('button');toggle.type='button';toggle.textContent='Arrange panels';toggle.onclick=()=>{layoutEdit=!layoutEdit;grid.classList.toggle('layout-edit',layoutEdit);toggle.textContent=layoutEdit?'Finish layout':'Arrange panels';drawLayout()};document.querySelector('header .header-right')?.prepend(toggle);
-          const resetLayout=document.createElement('button');resetLayout.type='button';resetLayout.textContent='Reset layout';resetLayout.hidden=true;resetLayout.onclick=()=>{layout={x:50,y:50,order:[0,1,2,3]};drawLayout();save('layout',layout)};toggle.after(resetLayout);
+          const resetLayout=document.createElement('button');resetLayout.type='button';resetLayout.textContent='Reset layout';resetLayout.hidden=true;resetLayout.onclick=()=>{layout={tree:phoneDefaultTree(),order:[0,1,2,3]};drawLayout();save('layout',layout)};toggle.after(resetLayout);
           function place(el,x,y,w,h){Object.assign(el.style,{left:x+'px',top:y+'px',width:Math.max(0,w)+'px',height:Math.max(0,h)+'px'})}
           function drawLayout(){ensureLayout();resetLayout.hidden=!layoutEdit;const mobile=innerWidth<=730;grid.classList.toggle('free-layout',!mobile||layoutEdit);if(mobile&&!layoutEdit){panels.forEach((p,i)=>{p.style.cssText='';p.style.order=layout.order.indexOf(i)});layer.replaceChildren();return}const w=grid.clientWidth,h=grid.clientHeight;layer.replaceChildren();
            function render(t,x,y,w,h){if(Number.isInteger(t)){place(panels[t],x,y,w,h);return}const axis=t.axis,gap=8,len=(axis==='x'?w:h)-gap;const size=Math.max(0,len);const min=Math.min(.35,80/Math.max(1,size));const a=size*clamp(t.ratio,min,1-min);const handle=document.createElement('div');handle.className='layout-split '+axis;handle.title='Drag to resize';layer.append(handle);
