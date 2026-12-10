@@ -128,9 +128,9 @@ document.addEventListener('DOMContentLoaded', () => {
   navigator.usb?.addEventListener('connect',()=>{if(picker.open&&!authorizing)void listDevices()});
   navigator.usb?.addEventListener('disconnect',()=>{if(picker.open&&!authorizing)void listDevices()});
   const resetDialog=document.createElement('dialog');resetDialog.id='workspaceRecovery';
-  resetDialog.setAttribute('aria-label','Reset connection');
+  resetDialog.setAttribute('aria-label','Reset Workspace website');
   resetDialog.style.cssText='width:min(370px,90vw);max-width:90vw;max-height:80vh;overflow:auto;padding:14px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#333;box-shadow:0 8px 32px #0002';
-  const recoveryTitle=document.createElement('h3');recoveryTitle.textContent='Reset & troubleshoot';recoveryTitle.style.cssText='margin:0 0 8px;font-size:15px';
+  const recoveryTitle=document.createElement('h3');recoveryTitle.textContent='Reset Workspace website';recoveryTitle.style.cssText='margin:0 0 8px;font-size:15px';
   const recoveryStatus=document.createElement('p');recoveryStatus.setAttribute('role','status');recoveryStatus.style.cssText='font-size:11px;line-height:1.35;white-space:pre-wrap';
   const resetActions=document.createElement('div');resetActions.style.cssText='display:grid;gap:8px';
   const recoveryButtons=[];let recovering=false;
@@ -142,40 +142,46 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function recoveryBusy(value){recovering=value;for(const b of recoveryButtons)b.disabled=value}
   function reloadFresh(){const u=new URL(location.href);u.searchParams.set('refresh',Date.now().toString(36));location.replace(u.href)}
-  async function closePhoneForRecovery(){
-    if(picker.open)picker.close();++listing;
-    await Promise.race([stop('Resetting phone connection…'),new Promise(resolve=>setTimeout(resolve,2500))]);
-  }
-  async function resetConnection(clearTemporary){
-    recoveryBusy(true);recoveryStatus.textContent='Closing the phone session…';
+  async function resetWebsite(clearTemporary){
+    recoveryBusy(true);recoveryStatus.textContent='Refreshing the Workspace website…';
     try{
-      await closePhoneForRecovery();
       if(clearTemporary){
-        // Keep durable notes, layout, timer, linked account and ADB keys.
+        // Preserve persistent notes, preferences, linked account, unlock state and USB authorization.
         for(const name of ['workspace:proof','workspace:diagnostic-probe']){
           try{localStorage.removeItem(name)}catch{}
         }
-        try{for(const name of Object.keys(sessionStorage)){if(name.startsWith('workspace:')&&!/(notes|tasks|layout|timer|habits|session|unlock)/i.test(name))sessionStorage.removeItem(name)}}catch{}
-        // Only remove cached responses for this Workspace path, never other sites.
-        try{if(window.caches){const scope=new URL('./',document.baseURI);for(const name of await caches.keys()){const cache=await caches.open(name);for(const req of await cache.keys()){const url=new URL(req.url);if(url.origin===scope.origin&&url.pathname.startsWith(scope.pathname))await cache.delete(req)}}}}catch{}
+        try{for(const name of Object.keys(sessionStorage)){
+          if(name.startsWith('workspace:')&&!/(notes|tasks|layout|timer|habits|session|unlock|theme)/i.test(name))sessionStorage.removeItem(name)
+        }}catch{}
+        // Only expire JavaScript-accessible cookies at this app's path. Do not touch origin-wide or other sites' cookies.
+        try{
+          const path=new URL('./',document.baseURI).pathname;
+          if(path!=='/'){
+            for(const pair of document.cookie.split(';')){
+              const name=pair.split('=')[0].trim();if(!name)continue;
+              for(const cookiePath of new Set([path,path.replace(/\\/$/,'')])){
+                document.cookie=name+'=; Max-Age=0; path='+cookiePath+'; Secure; SameSite=Lax';
+              }
+            }
+          }
+        }catch{}
+        // Cache Storage is separate from the browser's HTTP cache, which a page cannot directly empty.
+        try{if(window.caches){
+          const scope=new URL('./',document.baseURI);
+          for(const name of await caches.keys()){
+            const cache=await caches.open(name);
+            for(const req of await cache.keys()){
+              const url=new URL(req.url);
+              if(url.origin===scope.origin&&url.pathname.startsWith(scope.pathname))await cache.delete(req)
+            }
+          }
+        }}catch{}
       }
-      recoveryStatus.textContent='Reloading Workspace…';reloadFresh();
+      recoveryStatus.textContent='Reloading Workspace with a fresh URL…';reloadFresh();
     }catch(e){recoveryStatus.textContent='Reset failed: '+(e?.name||'Error');recoveryBusy(false)}
   }
-  recoveryOption('Reset phone session & reload','Recommended first. Disconnects USB, releases the screen session and reloads with a fresh URL. Keeps notes, layout and linked accounts.',()=>resetConnection(false));
-  recoveryOption('Clear temporary data & reload','Clears Workspace temporary storage and any Workspace Cache Storage entries. Keeps saved notes, layout, sign-in and USB authorization.',()=>resetConnection(true));
-  recoveryOption('Forget USB permissions','Revokes this browser’s authorized Android USB devices where supported. You must authorize the phone again; Teams may not show the permission prompt.',async()=>{
-    if(!navigator.usb||!AdbDaemonWebUsbDeviceManager.BROWSER){recoveryStatus.textContent='USB permissions are unavailable in this host.';return}
-    if(!confirm('Forget the authorized Android USB devices in this browser? You will need to authorize them again.'))return;
-    recoveryBusy(true);try{
-      await closePhoneForRecovery();
-      const devices=await AdbDaemonWebUsbDeviceManager.BROWSER.getDevices();let count=0,failed=0;
-      for(const device of devices){try{if(typeof device.raw?.forget==='function'){await device.raw.forget();count++}else failed++}catch{failed++}}
-      recoveryStatus.textContent='Forgot '+count+' authorized Android device(s).'+(failed?' '+failed+' could not be cleared by this host.':'')+' Reauthorize in an approved browser if needed.';
-      status.textContent=recoveryStatus.textContent;
-    }catch(e){recoveryStatus.textContent='Could not clear USB permissions: '+(e?.name||'Error')}
-    finally{recoveryBusy(false)}
-  });
+  recoveryOption('Reload Workspace','Refreshes this website with a new URL. Does not remove saved data or USB permissions.',()=>resetWebsite(false));
+  recoveryOption('Clear website data & reload','Clears temporary Workspace storage, app-path cookies and app Cache Storage entries where accessible. Keeps notes, layout, timer, linked account and USB permissions.',()=>resetWebsite(true));
   recoveryOption('Retry Workspace sign-in','Rechecks the existing Gmail and settings sync session without deleting it.',()=>{
     const b=document.getElementById('retryWorkspaceConnection');if(!b){recoveryStatus.textContent='Sign-in retry unavailable.';return}resetDialog.close();b.click();
   });
@@ -184,7 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   const closeRecovery=document.createElement('button');closeRecovery.type='button';closeRecovery.textContent='Close';closeRecovery.style.cssText='margin-top:10px;padding:5px 10px;font-size:12px';closeRecovery.onclick=()=>resetDialog.close();
   resetDialog.append(recoveryTitle,resetActions,recoveryStatus,closeRecovery);panel.append(resetDialog);
-  function openRecovery(){if(!unlocked()||recovering)return;recoveryStatus.textContent=support();if(!resetDialog.open)resetDialog.showModal()}
+  function openRecovery(){if(!unlocked()||recovering)return;recoveryStatus.textContent='Applies only to this Workspace website in the current browser or Teams tab. Reloading may disconnect live USB mirroring; your phone data and USB permissions are not erased.';if(!resetDialog.open)resetDialog.showModal()}
   function support() {
     if (!window.isSecureContext) return 'USB needs a secure browser context.';
     const policy=document.permissionsPolicy||document.featurePolicy;
