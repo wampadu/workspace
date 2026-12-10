@@ -45,13 +45,13 @@ document.addEventListener('DOMContentLoaded', () => {
   new MutationObserver(()=>{status.title=status.textContent||'';}).observe(status,{childList:true,characterData:true,subtree:true});
   // Status is appended at the bottom.
   const view = document.createElement('div');
-  view.style.cssText = 'min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:4px;background:#161616;width:100%;height:100%';
+  view.style.cssText = 'min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:4px;background:#fff;width:100%;height:100%';
   ui.append(view);
   const placeholder = document.createElement('div');
-  placeholder.style.cssText = 'padding:18px;text-align:center;color:inherit;background:var(--panel,#eee);border-radius:5px;font-size:12px;max-width:260px';
+  placeholder.style.cssText = 'padding:18px;text-align:center;color:#444;background:#fff;border-radius:5px;font-size:12px;max-width:260px';
   placeholder.textContent = 'Enable USB debugging on your Android phone, connect a data cable, then choose Connect USB and approve the request on your phone.';
   const deviceFrame=document.createElement('div');
-  deviceFrame.style.cssText='position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#000;max-width:100%;max-height:100%;border-radius:5px';
+  deviceFrame.style.cssText='position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff;max-width:100%;max-height:100%;border-radius:5px';
   view.append(deviceFrame); deviceFrame.append(placeholder);
   let screenRatio=9/19.5;
   function fitScreen(){const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;const width=Math.min(w,h*screenRatio);deviceFrame.style.width=width+'px';deviceFrame.style.height=(width/screenRatio)+'px';}
@@ -141,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const decoder=new WebCodecsVideoDecoder({codec:video.metadata.codec,renderer});s.decoder=decoder;
       const canvas=renderer.canvas;s.canvas=canvas;
       canvas.tabIndex=0;canvas.setAttribute('aria-label','Live phone screen');
-      canvas.style.cssText='display:block;width:100%;height:100%;max-width:100%;max-height:100%;touch-action:none;outline-offset:-2px;object-fit:contain;background:#000';
+      canvas.style.cssText='display:block;width:100%;height:100%;max-width:100%;max-height:100%;touch-action:none;outline-offset:-2px;object-fit:contain;background:#fff';
       placeholder.hidden=true;deviceFrame.append(canvas);fitScreen();bindInput(s,canvas);
       busy=false;updateButtons();drawer.open=false;status.textContent='Connected over USB · waiting for video.';
       decoder.sizeChanged(()=>{if(active===s){if(decoder.width&&decoder.height){screenRatio=decoder.width/decoder.height;fitScreen();}status.textContent='USB connected';}});
