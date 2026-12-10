@@ -46,6 +46,29 @@ document.addEventListener('DOMContentLoaded', () => {
   const view = document.createElement('div');
   view.style.cssText = 'min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:4px;background:#fff;width:100%;height:100%';
   ui.append(view);
+  // Adjustable display shade, scoped to the Browser content. The title and controls stay visible.
+  const shade=document.createElement('div');shade.id='browserWhiteOverlay';shade.setAttribute('aria-hidden','true');
+  shade.style.cssText='position:absolute;inset:0;z-index:20;background:#fff;opacity:0;pointer-events:none;border-radius:inherit';
+  view.append(shade);
+  const shadeControl=document.createElement('label');shadeControl.id='browserOverlayControl';
+  shadeControl.style.cssText='margin-left:auto;display:flex;align-items:center;gap:5px;font-size:10px;white-space:nowrap;flex-shrink:0';
+  shadeControl.title='Adjust the white overlay over the Browser display. At nonzero opacity, screen interaction is paused.';
+  const shadeLabel=document.createElement('span');shadeLabel.textContent='Overlay';
+  const shadeSlider=document.createElement('input');shadeSlider.type='range';shadeSlider.id='browserOverlayOpacity';shadeSlider.min='0';shadeSlider.max='100';shadeSlider.step='1';shadeSlider.value='0';
+  shadeSlider.setAttribute('aria-label','White overlay opacity');shadeSlider.style.cssText='width:65px;min-width:0;margin:0;accent-color:#777;padding:0;cursor:pointer';
+  const shadeValue=document.createElement('span');shadeValue.style.cssText='min-width:28px;text-align:right;font-variant-numeric:tabular-nums';
+  function applyShade(){
+    const value=Number(shadeSlider.value);shade.style.opacity=String(value/100);
+    shade.style.pointerEvents=value>0?'auto':'none';
+    shadeValue.textContent=value+'%';shadeSlider.setAttribute('aria-valuetext',value+' percent white');
+    if(value>0&&view.contains(document.activeElement))document.activeElement.blur();
+    if(value>0){deviceFrame.inert=true;if(wirelessFrame)wirelessFrame.inert=true}else{deviceFrame.inert=false;if(wirelessFrame)wirelessFrame.inert=false}
+  }
+  shadeControl.append(shadeLabel,shadeSlider,shadeValue);bar.append(shadeControl);
+  for(const event of ['pointerdown','mousedown','touchstart','dragstart'])shadeControl.addEventListener(event,e=>e.stopPropagation());
+  shadeSlider.addEventListener('input',applyShade);
+  shadeValue.textContent='0%';
+
   const placeholder = document.createElement('div');
   placeholder.style.cssText = 'padding:18px;text-align:center;color:#444;background:#fff;border-radius:5px;font-size:12px;max-width:260px';
   placeholder.textContent = 'Enable USB debugging on your Android phone, connect a data cable, then choose Connect USB and approve the request on your phone.';
@@ -210,7 +233,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if(!unlocked()||active||busy||stopping)return;
     let u;try{u=new URL(urlField.value.trim());if(u.protocol!=='https:'||u.username||u.password||u.origin===location.origin)throw Error()}catch{ws.textContent='Enter an approved HTTPS viewer URL without embedded login credentials.';return}
     closeWirelessViewer();const f=document.createElement('iframe');f.title='Phone-hosted wireless viewer';f.referrerPolicy='no-referrer';f.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');f.style.cssText='position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff';
-    wirelessFrame=f;placeholder.hidden=true;f.src=u.href;view.append(f);hideWireless();drawer.open=false;status.textContent='Wireless viewer opened · sign in on the viewer if required';updateButtons();
+    wirelessFrame=f;placeholder.hidden=true;f.src=u.href;view.append(f);applyShade();hideWireless();drawer.open=false;status.textContent='Wireless viewer opened · sign in on the viewer if required';updateButtons();
   });
   wb('Test WebRTC',async()=>{
     if(!unlocked())return;
