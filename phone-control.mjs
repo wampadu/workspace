@@ -22,10 +22,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const empty = document.getElementById('browserEmpty');
   empty.style.display = 'none';
   const foot = panel.querySelector('.browserfoot');
-  foot.textContent = 'USB · Local control · Approved computers only.'; foot.style.cssText = 'font-size:10px;padding:2px 6px;line-height:1.2';
+  foot.hidden = true; foot.style.display='none';
   const ui = document.createElement('div');
   ui.id = 'phoneControl';
-  ui.style.cssText = 'position:absolute;inset:0;display:grid;grid-template-rows:minmax(0,1fr) auto auto auto;gap:3px;padding:3px;overflow:hidden;min-height:0;min-width:0';
+  ui.style.cssText = 'position:absolute;inset:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:2px;padding:3px;overflow:hidden;min-height:0;min-width:0';
   content.append(ui);
   const toolbar = document.createElement('div');
   toolbar.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:3px;flex-wrap:wrap;min-width:0';
@@ -41,7 +41,8 @@ document.addEventListener('DOMContentLoaded', () => {
   tango.href = 'https://app.tangoapp.dev/'; tango.target = '_blank'; tango.rel = 'noopener noreferrer';
   tango.textContent = 'Wireless'; tango.style.fontSize='11px'; toolbar.append(tango);
   const status = document.createElement('div');
-  status.setAttribute('role', 'status'); status.style.cssText = 'font-size:10px;line-height:1.2;overflow-wrap:anywhere;text-align:center;max-height:2.4em;overflow:auto';
+  status.setAttribute('role', 'status'); status.style.cssText = 'font-size:10px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0';
+  new MutationObserver(()=>{status.title=status.textContent||'';}).observe(status,{childList:true,characterData:true,subtree:true});
   // Status is appended at the bottom.
   const view = document.createElement('div');
   view.style.cssText = 'min-height:0;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:4px;background:#161616;width:100%;height:100%';
@@ -57,7 +58,15 @@ document.addEventListener('DOMContentLoaded', () => {
   new ResizeObserver(fitScreen).observe(view); fitScreen();
   const nav = document.createElement('div');
   nav.style.cssText = 'display:flex;gap:3px;align-items:center;justify-content:center;flex-wrap:wrap;min-width:0';
-  ui.append(nav,toolbar,status);
+  const drawer=document.createElement('details');drawer.id='phoneControlsDrawer';drawer.open=false;
+  drawer.style.cssText='min-width:0;max-height:150px;overflow:auto;border-radius:4px';
+  const summary=document.createElement('summary');summary.style.cssText='display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;padding:3px 4px;min-height:23px;box-sizing:border-box;font-size:11px;user-select:none';
+  const toggleLabel=document.createElement('span');toggleLabel.textContent='▲ Controls';toggleLabel.style.cssText='white-space:nowrap;font-size:11px;flex-shrink:0';
+  drawer.addEventListener('toggle',()=>{toggleLabel.textContent=drawer.open?'▼ Controls':'▲ Controls';fitScreen();});
+  summary.append(status,toggleLabel);drawer.append(summary);
+  const drawerBody=document.createElement('div');drawerBody.style.cssText='display:grid;gap:4px;padding:3px 2px 5px';
+  const notice=document.createElement('div');notice.textContent='USB · Local control · Approved computers only.';notice.style.cssText='font-size:10px;text-align:center;opacity:.75';
+  drawerBody.append(nav,toolbar,notice);drawer.append(drawerBody);ui.append(drawer);
   function navButton(label, fn) {const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='font-size:11px;padding:3px 7px;min-height:24px';b.onclick=()=>void send(fn);nav.append(b);return b;}
   const controls = [
     navButton('Back', c=>key(c,4)),
@@ -134,7 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
       canvas.tabIndex=0;canvas.setAttribute('aria-label','Live phone screen');
       canvas.style.cssText='display:block;width:100%;height:100%;max-width:100%;max-height:100%;touch-action:none;outline-offset:-2px;object-fit:contain;background:#000';
       placeholder.hidden=true;deviceFrame.append(canvas);fitScreen();bindInput(s,canvas);
-      busy=false;updateButtons();status.textContent='Connected over USB · waiting for video.';
+      busy=false;updateButtons();drawer.open=false;status.textContent='Connected over USB · waiting for video.';
       decoder.sizeChanged(()=>{if(active===s){if(decoder.width&&decoder.height){screenRatio=decoder.width/decoder.height;fitScreen();}status.textContent='USB connected';}});
       void video.stream.pipeTo(decoder.writable,{signal:s.abort.signal}).then(()=>{if(active===s)void stop('Screen stream ended.');}).catch(e=>{if(active===s)void stop('Screen stream stopped: '+(e?.name||'Error'));});
       void s.client.exited.then(()=>{if(active===s)void stop('Phone disconnected or screen server exited.');}).catch(()=>{if(active===s)void stop('Phone connection closed.');});
