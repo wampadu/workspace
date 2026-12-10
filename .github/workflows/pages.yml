@@ -126,9 +126,14 @@ jobs:
           done
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: build/site
+      - name: Allow artifact metadata to become available
+        run: sleep 10
       - uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
 
         
