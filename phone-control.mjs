@@ -1,0 +1,173 @@
+import { Adb, AdbDaemonTransport } from '@yume-chan/adb';
+import { AdbDaemonWebUsbDeviceManager } from '@yume-chan/adb-daemon-webusb';
+import AdbWebCredentialStore from '@yume-chan/adb-credential-web';
+import { AdbScrcpyClient, AdbScrcpyOptions3_3_3 } from '@yume-chan/adb-scrcpy';
+import { DefaultServerPath, ScrcpyPointerId } from '@yume-chan/scrcpy';
+import { BitmapVideoFrameRenderer, WebCodecsVideoDecoder } from '@yume-chan/scrcpy-decoder-webcodecs';
+import { ReadableStream, WritableStream } from '@yume-chan/stream-extra';
+
+// Phone video and inputs stay on this device's browser and USB connection.
+// No remote relay, device enumeration upload, clipboard synchronization, or auto-connect.
+document.addEventListener('DOMContentLoaded', () => {
+  const old = document.getElementById('webframe');
+  const panel = old?.closest('.panel');
+  if (!panel) return;
+  const bar = panel.querySelector('.bar'), content = old.parentElement;
+  const title = bar.querySelector('h2');
+  title.textContent = 'Phone control';
+  panel.querySelector('.browserbar').style.display = 'none';
+  panel.querySelector('#external').style.display = 'none';
+  old.hidden = true;
+  old.style.display = 'none';
+  const empty = document.getElementById('browserEmpty');
+  empty.style.display = 'none';
+  const foot = panel.querySelector('.browserfoot');
+  foot.textContent = 'USB · Local screen control · Only connect a personal device on an approved computer.';
+  const ui = document.createElement('div');
+  ui.id = 'phoneControl';
+  ui.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px;overflow:auto;min-height:0';
+  content.append(ui);
+  const toolbar = document.createElement('div');
+  toolbar.style.cssText = 'display:flex;align-items:center;gap:5px;flex-wrap:wrap';
+  ui.append(toolbar);
+  function button(label, fn) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.onclick = fn; toolbar.append(b); return b;
+  }
+  const connect = button('Connect USB', () => void start());
+  const disconnect = button('Disconnect', () => void stop('Disconnected.'));
+  const check = button('Check support', () => status.textContent = support());
+  const tango = document.createElement('a');
+  tango.href = 'https://app.tangoapp.dev/'; tango.target = '_blank'; tango.rel = 'noopener noreferrer';
+  tango.textContent = 'Tango (wireless options)'; toolbar.append(tango);
+  const status = document.createElement('div');
+  status.setAttribute('role', 'status'); status.style.cssText = 'font-size:12px;line-height:1.35;overflow-wrap:anywhere';
+  ui.append(status);
+  const view = document.createElement('div');
+  view.style.cssText = 'flex:1;min-height:120px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative;border-radius:5px;background:var(--surface,#202124)';
+  ui.append(view);
+  const placeholder = document.createElement('div');
+  placeholder.style.cssText = 'padding:18px;text-align:center;color:inherit;background:var(--panel,#eee);border-radius:5px;font-size:12px;max-width:260px';
+  placeholder.textContent = 'Enable USB debugging on your Android phone, connect a data cable, then choose Connect USB and approve the request on your phone.';
+  view.append(placeholder);
+  const nav = document.createElement('div');
+  nav.style.cssText = 'display:flex;gap:5px;align-items:center;justify-content:center;flex-wrap:wrap';
+  ui.append(nav);
+  function navButton(label, fn) {const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>void send(fn);nav.append(b);return b;}
+  const controls = [
+    navButton('Back', c=>key(c,4)),
+    navButton('Home', c=>key(c,3)),
+    navButton('Recents', c=>key(c,187)),
+    navButton('Rotate', c=>c.rotateDevice()),
+  ];
+  const text = document.createElement('input');
+  text.placeholder = 'Type on phone'; text.autocomplete='off';text.style.cssText='min-width:60px;flex:1;max-width:240px';
+  nav.append(text);
+  const type = navButton('Send', async c=>{const value=text.value;if(value){await c.injectText(value);text.value='';}});
+  text.addEventListener('keydown', e=>{if(e.key==='Enter'){e.preventDefault();type.click();}});
+  controls.push(text,type);
+  let active = null, generation = 0, busy = false, inputChain = Promise.resolve(), stopping = false;
+  function support() {
+    if (!window.isSecureContext) return 'USB needs a secure browser context.';
+    const policy=document.permissionsPolicy||document.featurePolicy;
+    try {if(policy && !policy.allowsFeature('usb')) return 'USB is not permitted by the host frame. Use an approved browser or ask your administrator.';}catch{}
+    if (!navigator.usb || !AdbDaemonWebUsbDeviceManager.BROWSER) return 'WebUSB is not available in this client. Use an approved Chrome/Edge browser.';
+    if (!WebCodecsVideoDecoder.isSupported) return 'WebUSB is available, but this client does not provide WebCodecs for screen video.';
+    return 'WebUSB and WebCodecs available. Connect your phone and approve the device picker.';
+  }
+  function updateButtons() {
+    connect.disabled=busy||stopping||!!active||!support().startsWith('WebUSB and');
+    disconnect.disabled=stopping||(!busy&&!active);
+    controls.forEach(b=>b.disabled=!active?.client?.controller||busy||stopping);
+  }
+  function unlocked(){return !document.body.classList.contains('workspace-locked');}
+  async function cleanup(s) {
+    if(!s) return;
+    try {s.abort?.abort();}catch{}
+    try {await s.client?.close();}catch{}
+    try {s.decoder?.dispose();}catch{}
+    try {await s.adb?.close();}catch{}
+    try {if(s.device?.raw?.opened)await s.device.raw.close();}catch{}
+    s.canvas?.remove();
+  }
+  async function stop(message='Disconnected.') {
+    ++generation; const s=active; active=null; busy=false; stopping=true;
+    inputChain=Promise.resolve(); text.value=''; updateButtons();
+    placeholder.hidden=false;
+    status.textContent=message;
+    await cleanup(s);
+    stopping=false;
+    if(!active) updateButtons();
+  }
+  async function start() {
+    if(!unlocked()||busy||stopping||active)return;
+    const manager=AdbDaemonWebUsbDeviceManager.BROWSER;
+    if(!support().startsWith('WebUSB and')||!manager){status.textContent=support();return;}
+    const id=++generation;const s={abort:new AbortController()};active=s;busy=true;
+    updateButtons();status.textContent='Choose your Android phone in the USB picker.';
+    function current(){if(id!==generation||!unlocked())throw new Error('Connection canceled');}
+    try {
+      const device=await manager.requestDevice();s.device=device;current();
+      if(!device){await stop('No phone selected.');return;}
+      status.textContent='Connecting. Unlock the phone and approve USB debugging.';
+      const connection=await device.connect();current();
+      const transport=await AdbDaemonTransport.authenticate({serial:device.serial,connection,credentialStore:new AdbWebCredentialStore('Workspace Phone Control')});
+      s.adb=new Adb(transport);current();
+      status.textContent='Starting local screen mirroring…';
+      const r=await fetch(new URL('scrcpy-server-v3.3.3',document.baseURI),{signal:s.abort.signal,credentials:'omit'});
+      if(!r.ok)throw new Error('Screen server download failed ('+r.status+')');
+      const data=new Uint8Array(await r.arrayBuffer());current();
+      await AdbScrcpyClient.pushServer(s.adb,new ReadableStream({start(c){c.enqueue(data);c.close();}}),DefaultServerPath);current();
+      s.client=await AdbScrcpyClient.start(s.adb,DefaultServerPath,new AdbScrcpyOptions3_3_3({
+        video:true,videoCodec:'h264',audio:false,control:true,clipboardAutosync:false,maxSize:1080,maxFps:30,videoBitRate:4000000,stayAwake:false,cleanup:true,logLevel:'warn'
+      }));current();
+      void s.client.output.pipeTo(new WritableStream({write(){}})).catch(()=>{});
+      const video=await s.client.videoStream;current();
+      const renderer=new BitmapVideoFrameRenderer();
+      const decoder=new WebCodecsVideoDecoder({codec:video.metadata.codec,renderer});s.decoder=decoder;
+      const canvas=renderer.canvas;s.canvas=canvas;
+      canvas.tabIndex=0;canvas.setAttribute('aria-label','Live phone screen');
+      canvas.style.cssText='display:block;max-width:100%;max-height:100%;width:auto;height:auto;touch-action:none;outline-offset:-2px;object-fit:contain';
+      placeholder.hidden=true;view.append(canvas);bindInput(s,canvas);
+      busy=false;updateButtons();status.textContent='Connected over USB · waiting for video.';
+      decoder.sizeChanged(()=>{if(active===s)status.textContent='Connected over USB · click the screen to control.';});
+      void video.stream.pipeTo(decoder.writable,{signal:s.abort.signal}).then(()=>{if(active===s)void stop('Screen stream ended.');}).catch(e=>{if(active===s)void stop('Screen stream stopped: '+(e?.name||'Error'));});
+      void s.client.exited.then(()=>{if(active===s)void stop('Phone disconnected or screen server exited.');}).catch(()=>{if(active===s)void stop('Phone connection closed.');});
+      void s.adb.disconnected.then(()=>{if(active===s)void stop('USB disconnected.');}).catch(()=>{if(active===s)void stop('USB connection closed.');});
+    } catch(e) {
+      if(id===generation) {
+        const msg=e?.name==='NotFoundError'?'No USB device selected.':e?.name==='SecurityError'?'USB access was denied by the browser or host policy.':('Connection failed: '+String(e?.message||e?.name||'Error').slice(0,220));
+        await stop(msg);
+      } else await cleanup(s);
+    }
+  }
+  function send(fn){
+    const s=active;if(!s?.client?.controller||busy||stopping||!unlocked())return;
+    inputChain=inputChain.then(()=>{if(active===s&&unlocked())return fn(s.client.controller);}).catch(e=>{if(active===s)status.textContent='Input failed: '+(e?.name||'Error');});
+    return inputChain;
+  }
+  async function key(c, code){await c.injectKeyCode({action:0,keyCode:code,repeat:0,metaState:0});await c.injectKeyCode({action:1,keyCode:code,repeat:0,metaState:0});}
+  function bindInput(s,canvas){
+    let pointer=null;
+    function pos(e){
+      const rect=canvas.getBoundingClientRect(),w=s.decoder.width,h=s.decoder.height;
+      if(!w||!h||!rect.width||!rect.height)return;
+      const scale=Math.min(rect.width/w,rect.height/h), rw=w*scale,rh=h*scale;
+      const x=Math.round((e.clientX-rect.left-(rect.width-rw)/2)/scale),y=Math.round((e.clientY-rect.top-(rect.height-rh)/2)/scale);
+      return {pointerX:Math.max(0,Math.min(w-1,x)),pointerY:Math.max(0,Math.min(h-1,y)),videoWidth:w,videoHeight:h};
+    }
+    function touch(e,action){
+      const p=pos(e);if(!p)return;
+      void send(c=>c.injectTouch({...p,action,pointerId:ScrcpyPointerId.Finger,pressure:action===1?0:1,actionButton:0,buttons:0}));
+    }
+    canvas.addEventListener('pointerdown',e=>{if(e.button!==0||pointer!==null)return;e.preventDefault();canvas.focus();pointer=e.pointerId;canvas.setPointerCapture(e.pointerId);touch(e,0);});
+    canvas.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;e.preventDefault();touch(e,2);});
+    const release=e=>{if(pointer!==e.pointerId)return;touch(e,1);pointer=null;};
+    canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
+    canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
+    canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
+  }
+  new MutationObserver(()=>{if(!unlocked()&&(active||busy))void stop('Workspace locked. Phone disconnected.');}).observe(document.body,{attributes:true,attributeFilter:['class']});
+  window.addEventListener('pagehide',()=>{if(active||busy)void stop();});
+  status.textContent=support();updateButtons();
+});
