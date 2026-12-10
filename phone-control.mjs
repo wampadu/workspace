@@ -35,12 +35,10 @@ document.addEventListener('DOMContentLoaded', () => {
     b.type = 'button'; b.textContent = label; b.onclick = fn; b.style.cssText='font-size:11px;padding:3px 7px;min-height:24px'; toolbar.append(b); return b;
   }
   const connect = button('Connect USB', openPicker);
-  const disconnect = button('Disconnect', () => void stop('Disconnected.'));
+  const disconnect = button('Disconnect', () => {if(wirelessFrame){closeWirelessViewer();status.textContent='Wireless viewer closed.';}else void stop('Disconnected.');});
   const check = button('Check support', () => status.textContent = support());
 
-  const tango = document.createElement('a');
-  tango.href = 'https://app.tangoapp.dev/'; tango.target = '_blank'; tango.rel = 'noopener noreferrer';
-  tango.textContent = 'Wireless'; tango.style.fontSize='11px'; toolbar.append(tango);
+  const wirelessButton=button('Wireless',openWireless);
   const status = document.createElement('div');
   status.setAttribute('role', 'status'); status.style.cssText = 'font-size:10px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0';
   new MutationObserver(()=>{status.title=status.textContent||'';}).observe(status,{childList:true,characterData:true,subtree:true});
@@ -193,6 +191,42 @@ document.addEventListener('DOMContentLoaded', () => {
     if(settingsFooter?.parentElement===settingsDialog)settingsDialog.insertBefore(recoverySection,settingsFooter);
     else settingsDialog.append(recoverySection);
   }
+  // Optional phone-hosted HTTPS viewer; no desktop agent or USB permission required.
+  // The user supplies an approved viewer URL. It is not saved or sent to Workspace's backend.
+  let wirelessFrame=null;
+  const wirelessPanel=document.createElement('div');wirelessPanel.hidden=true;
+  wirelessPanel.style.cssText='display:none;position:absolute;z-index:11;inset:5px;overflow:auto;background:#fff;color:#333;padding:10px;border:1px solid #ddd;border-radius:6px;box-sizing:border-box';
+  const wh=document.createElement('h3');wh.textContent='Wireless phone viewer (experimental)';wh.style.cssText='font-size:14px;margin:0 0 6px';
+  const wi=document.createElement('p');wi.textContent='Use an approved HTTPS phone viewer, such as ScrcpyOverWebRTC Standalone. No work-laptop software is needed. The phone must host a password-protected session, and Teams must permit the network connection.';wi.style.cssText='font-size:11px;line-height:1.4';
+  const guide=document.createElement('a');guide.href='https://webrtc-phone.com/docs/en/deploy-standalone.html';guide.target='_blank';guide.rel='noopener noreferrer';guide.textContent='Phone setup instructions';guide.style.fontSize='11px';
+  const urlField=document.createElement('input');urlField.type='url';urlField.placeholder='https://phone-viewer-address';urlField.setAttribute('aria-label','Approved HTTPS viewer URL');urlField.autocomplete='off';urlField.style.cssText='display:block;width:100%;box-sizing:border-box;margin:8px 0;font-size:12px';
+  const ws=document.createElement('p');ws.setAttribute('role','status');ws.style.cssText='font-size:11px;white-space:pre-wrap;line-height:1.35';
+  const wa=document.createElement('div');wa.style.cssText='display:flex;gap:5px;flex-wrap:wrap';
+  function wb(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='font-size:11px;padding:5px';b.onclick=fn;wa.append(b);return b}
+  function hideWireless(){wirelessPanel.hidden=true;wirelessPanel.style.display='none'}
+  function openWireless(){if(!unlocked()||active||busy||stopping)return;hidePicker();wirelessPanel.hidden=false;wirelessPanel.style.display='block';ws.textContent='Embedded: '+(parent!==window?'yes':'no')+' · WebRTC: '+(typeof RTCPeerConnection==='function'?'available':'unavailable');}
+  function closeWirelessViewer(){wirelessFrame?.remove();wirelessFrame=null;placeholder.hidden=!!active;updateButtons()}
+  wb('Open viewer',()=>{
+    if(!unlocked()||active||busy||stopping)return;
+    let u;try{u=new URL(urlField.value.trim());if(u.protocol!=='https:'||u.username||u.password||u.origin===location.origin)throw Error()}catch{ws.textContent='Enter an approved HTTPS viewer URL without embedded login credentials.';return}
+    closeWirelessViewer();const f=document.createElement('iframe');f.title='Phone-hosted wireless viewer';f.referrerPolicy='no-referrer';f.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');f.style.cssText='position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff';
+    wirelessFrame=f;placeholder.hidden=true;f.src=u.href;view.append(f);hideWireless();drawer.open=false;status.textContent='Wireless viewer opened · sign in on the viewer if required';updateButtons();
+  });
+  wb('Test WebRTC',async()=>{
+    if(!unlocked())return;
+    if(typeof RTCPeerConnection!=='function'){ws.textContent='WebRTC is unavailable in this client.';return}
+    const a=new RTCPeerConnection({iceServers:[]}),b=new RTCPeerConnection({iceServers:[]});let timer;
+    try{
+      ws.textContent='Testing WebRTC inside this frame…';
+      a.onicecandidate=e=>{if(e.candidate)b.addIceCandidate(e.candidate).catch(()=>{})};
+      b.onicecandidate=e=>{if(e.candidate)a.addIceCandidate(e.candidate).catch(()=>{})};
+      const c=a.createDataChannel('workspace-test');const done=new Promise((resolve,reject)=>{b.ondatachannel=e=>{e.channel.onmessage=m=>resolve(m.data)};timer=setTimeout(()=>reject(Error('Connection timed out')),5000)});done.catch(()=>{});
+      c.onopen=()=>c.send('ok');await a.setLocalDescription(await a.createOffer());await b.setRemoteDescription(a.localDescription);await b.setLocalDescription(await b.createAnswer());await a.setRemoteDescription(b.localDescription);
+      ws.textContent=(await done)==='ok'?'WebRTC data-channel test passed in this frame. Real phone connectivity still depends on network policy and the viewer.':'Unexpected test response.';
+    }catch(e){ws.textContent='WebRTC test failed: '+(e?.message||'Error')}finally{clearTimeout(timer);a.close();b.close()}
+  });
+  wb('Cancel',hideWireless);
+  wirelessPanel.append(wh,wi,guide,urlField,wa,ws);view.append(wirelessPanel);
   function support() {
     if (!window.isSecureContext) return 'USB needs a secure browser context.';
     const policy=document.permissionsPolicy||document.featurePolicy;
@@ -202,8 +236,9 @@ document.addEventListener('DOMContentLoaded', () => {
     return 'WebUSB and WebCodecs available. Connect your phone and approve the device picker.';
   }
   function updateButtons() {
-    connect.disabled=busy||stopping||!!active;
-    disconnect.disabled=stopping||(!busy&&!active);
+    connect.disabled=busy||stopping||!!active||!!wirelessFrame;
+    wirelessButton.disabled=busy||stopping||!!active;
+    disconnect.disabled=stopping||(!busy&&!active&&!wirelessFrame);
     controls.forEach(b=>b.disabled=!active?.client?.controller||busy||stopping);
   }
   function unlocked(){return !document.body.classList.contains('workspace-locked');}
@@ -293,7 +328,7 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
     canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
   }
-  new MutationObserver(()=>{if(!unlocked()){if(!picker.hidden)hidePicker();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
-  window.addEventListener('pagehide',()=>{if(active||busy)void stop();});
+  new MutationObserver(()=>{if(!unlocked()){hideWireless();if(wirelessFrame)closeWirelessViewer();if(!picker.hidden)hidePicker();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
+  window.addEventListener('pagehide',()=>{if(wirelessFrame)closeWirelessViewer();if(active||busy)void stop();});
   status.textContent=support();updateButtons();
 });
