@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!panel) return;
   const bar = panel.querySelector('.bar'), content = old.parentElement;
   const title = bar.querySelector('h2');
-  title.textContent = 'Phone control';
+  title.textContent = 'Browse';
   panel.querySelector('.browserbar').style.display = 'none';
   panel.querySelector('#external').style.display = 'none';
   old.hidden = true;
