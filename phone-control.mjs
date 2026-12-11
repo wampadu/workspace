@@ -95,16 +95,16 @@ document.addEventListener('DOMContentLoaded', () => {
   const text = document.createElement('input');
   text.placeholder = 'Type on phone'; text.autocomplete='off';text.style.cssText='min-width:50px;flex:1;max-width:180px;font-size:11px;padding:3px 6px;min-height:24px';
   nav.append(text);
-  async function sendTypedText(c,pressEnter=false){
+  async function sendTypedText(c,pressEnter=false,session){
     const value=text.value;
     if(value){await c.injectText(value);if(text.value===value)text.value='';}
-    if(pressEnter)await key(c,66);
+    if(pressEnter)await pressPhoneEnter(c,session);
   }
   const type=navButton('Send',c=>sendTypedText(c,false));
   text.addEventListener('keydown',e=>{
     if(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.ctrlKey||e.altKey||e.metaKey)return;
     e.preventDefault();e.stopPropagation();
-    if(!e.repeat)void send(c=>sendTypedText(c,true));
+    if(!e.repeat)void send((c,session)=>sendTypedText(c,true,session));
   });
   controls.push(text,type);
   let active = null, generation = 0, busy = false, inputChain = Promise.resolve(), stopping = false;
@@ -332,10 +332,57 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   function send(fn){
     const s=active;if(!s?.client?.controller||busy||stopping||!unlocked())return;
-    inputChain=inputChain.then(()=>{if(active===s&&unlocked())return fn(s.client.controller);}).catch(e=>{if(active===s)status.textContent='Input failed: '+(e?.name||'Error');});
+    inputChain=inputChain.then(()=>{if(active===s&&unlocked())return fn(s.client.controller,s);}).catch(e=>{if(active===s)status.textContent='Input failed: '+(e?.name||'Error');});
     return inputChain;
   }
   async function key(c, code){await c.injectKeyCode({action:0,keyCode:code,repeat:0,metaState:0});await c.injectKeyCode({action:1,keyCode:code,repeat:0,metaState:0});}
+  // Enter is a user-triggered action. Inspect only the foreground ChatGPT app,
+  // locally over USB, and tap a uniquely identified enabled Send button.
+  const chatGptPackage='com.openai.chatgpt';
+  const focusedWindowCommand="dumpsys window | grep -m 1 'mCurrentFocus='";
+  function isChatGptWindow(value){return /\bcom\.openai\.chatgpt\//.test(value);}
+  function findChatGptSend(xml){
+    const doc=new DOMParser().parseFromString(xml,'application/xml');
+    if(doc.querySelector('parsererror'))return null;
+    const targets=new Map();
+    for(const node of doc.querySelectorAll('node')){
+      if(node.getAttribute('package')!==chatGptPackage)continue;
+      const desc=(node.getAttribute('content-desc')||'').trim();
+      const label=(node.getAttribute('text')||'').trim();
+      const sendLabel=/^(send|send message|send prompt)$/i;
+      if(!sendLabel.test(desc)&&!(sendLabel.test(label)&&/Button$/.test(node.getAttribute('class')||'')))continue;
+      let target=node;
+      while(target?.tagName==='node'&&target.getAttribute('clickable')!=='true')target=target.parentElement;
+      if(target?.tagName!=='node'||target.getAttribute('package')!==chatGptPackage||target.getAttribute('enabled')!=='true'||target.getAttribute('visible-to-user')==='false')continue;
+      const b=/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(target.getAttribute('bounds')||'');
+      if(!b)continue;
+      const [x1,y1,x2,y2]=b.slice(1).map(Number);
+      if(x2<=x1||y2<=y1||x2>10000||y2>10000)continue;
+      const point={x:Math.floor((x1+x2)/2),y:Math.floor((y1+y2)/2)};
+      targets.set(point.x+','+point.y,point);
+    }
+    return targets.size===1?[...targets.values()][0]:null;
+  }
+  async function pressPhoneEnter(c,session){
+    const current=()=>active===session&&!busy&&!stopping&&unlocked();
+    if(!current())return;
+    const shell=session?.adb?.subprocess?.shellProtocol;
+    if(!shell){await key(c,66);return;}
+    const run=command=>shell.spawnWaitText(command);
+    let focused;
+    try{focused=await run(focusedWindowCommand);}catch{if(current())await key(c,66);return;}
+    if(!current())return;
+    if(!isChatGptWindow(focused.stdout||'')){await key(c,66);return;}
+    try{
+      const dump=await run("umask 077; f=$(mktemp /data/local/tmp/workspace-ui.XXXXXX) || exit 1; trap 'rm -f \"$f\"' EXIT; timeout 8 uiautomator dump \"$f\" >/dev/null && cat \"$f\"");
+      if(!current())return;
+      const p=dump.exitCode===0?findChatGptSend(dump.stdout):null;
+      if(!p){status.textContent='ChatGPT Send button not found. Tap Send on the phone screen.';return;}
+      // Recheck focus immediately before tapping; never guess a button coordinate.
+      const result=await run("if "+focusedWindowCommand+" | grep -q 'com\\.openai\\.chatgpt/'; then input tap "+p.x+" "+p.y+"; else exit 2; fi");
+      if(current())status.textContent=result.exitCode===0?'ChatGPT Send pressed.':'ChatGPT Send canceled; app changed.';
+    }catch{if(current())status.textContent='ChatGPT Send unavailable. Tap Send on the phone screen.';}
+  }
   function bindInput(s,canvas){
     let pointer=null;
     function pos(e){
@@ -354,7 +401,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const release=e=>{if(pointer!==e.pointerId)return;touch(e,1);pointer=null;};
     canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
     canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
-    canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
+    canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!e.repeat)void send(pressPhoneEnter);return;}const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
   }
   new MutationObserver(()=>{if(!unlocked()){hideWireless();if(wirelessFrame)closeWirelessViewer();if(!picker.hidden)hidePicker();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
   window.addEventListener('pagehide',()=>{if(wirelessFrame)closeWirelessViewer();if(active||busy)void stop();});
