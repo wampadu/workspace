@@ -106,7 +106,14 @@ document.addEventListener('DOMContentLoaded', () => {
     e.preventDefault();e.stopPropagation();
     if(!e.repeat)void send((c,session)=>sendTypedText(c,true,session));
   });
-  controls.push(text,type);
+  const setSend=button('Set ChatGPT Send',()=>{
+    if(!active?.client?.controller||busy||stopping||!unlocked())return;
+    active.sendTargetArmed=!active.sendTargetArmed;
+    if(active.sendTargetArmed){drawer.open=false;status.textContent='Setup: click the visible ChatGPT Send arrow once. This will not send a message.';}
+    else status.textContent='Send setup canceled.';
+  });
+  const clearSend=button('Clear Send target',()=>{if(active){active.sendTargets={};active.sendTargetArmed=false;status.textContent='Saved Send positions cleared.';}});
+  controls.push(text,type,setSend,clearSend);
   let active = null, generation = 0, busy = false, inputChain = Promise.resolve(), stopping = false;
   const picker=document.createElement('div');picker.id='phoneDevicePicker';picker.hidden=true;picker.setAttribute('role','dialog');picker.setAttribute('aria-modal','false');
   picker.style.cssText='display:none;position:absolute;z-index:10;left:50%;bottom:8px;transform:translateX(-50%);box-sizing:border-box;width:min(340px,95%);max-height:95%;overflow:auto;padding:12px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#333;box-shadow:0 8px 32px #0002';
@@ -336,11 +343,17 @@ document.addEventListener('DOMContentLoaded', () => {
     return inputChain;
   }
   async function key(c, code){await c.injectKeyCode({action:0,keyCode:code,repeat:0,metaState:0});await c.injectKeyCode({action:1,keyCode:code,repeat:0,metaState:0});}
-  // Enter is a user-triggered action. Inspect only the foreground ChatGPT app,
-  // locally over USB, and tap a uniquely identified enabled Send button.
+  // User-triggered Enter only. All UI inspection stays on the local USB connection.
   const chatGptPackage='com.openai.chatgpt';
-  const focusedWindowCommand="dumpsys window | grep -m 1 'mCurrentFocus='";
-  function isChatGptWindow(value){return /\bcom\.openai\.chatgpt\//.test(value);}
+  const focusedWindowCommand="dumpsys window | grep 'mCurrentFocus='";
+  function isChatGptWindow(value){const lines=String(value).split('\n').filter(x=>x.includes('mCurrentFocus=')&&!/mCurrentFocus=null/.test(x));return lines.length>0&&lines.every(x=>/\bcom\.openai\.chatgpt\//.test(x));}
+  async function phoneContext(session){
+    const shell=session?.adb?.subprocess?.shellProtocol;
+    if(!shell)return null;
+    const result=await shell.spawnWaitText(focusedWindowCommand+"; dumpsys input_method | grep -m 1 'mInputShown='");
+    const out=result.stdout||'',ime=/\bmInputShown=(true|false)\b/.exec(out);
+    return {shell,chat:isChatGptWindow(out),ime:ime?.[1]??null};
+  }
   function findChatGptSend(xml){
     const doc=new DOMParser().parseFromString(xml,'application/xml');
     if(doc.querySelector('parsererror'))return null;
@@ -349,8 +362,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if(node.getAttribute('package')!==chatGptPackage)continue;
       const desc=(node.getAttribute('content-desc')||'').trim();
       const label=(node.getAttribute('text')||'').trim();
-      const sendLabel=/^(send|send message|send prompt)$/i;
-      if(!sendLabel.test(desc)&&!(sendLabel.test(label)&&/Button$/.test(node.getAttribute('class')||'')))continue;
+      const id=(node.getAttribute('resource-id')||'').split('/').pop();
+      const sendLabel=/^(send|send message|send prompt|send button|send message button|submit message|send your message)[.!]?$/i;
+      if(!sendLabel.test(desc)&&!(sendLabel.test(label)&&/Button$/.test(node.getAttribute('class')||''))&&!/^(send[_-]?(?:message|prompt|button)|(?:message|prompt)[_-]?send)$/i.test(id))continue;
       let target=node;
       while(target?.tagName==='node'&&target.getAttribute('clickable')!=='true')target=target.parentElement;
       if(target?.tagName!=='node'||target.getAttribute('package')!==chatGptPackage||target.getAttribute('enabled')!=='true'||target.getAttribute('visible-to-user')==='false')continue;
@@ -363,25 +377,48 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     return targets.size===1?[...targets.values()][0]:null;
   }
+  function sendLayout(session,context){
+    const w=session.decoder?.width,h=session.decoder?.height;
+    return w&&h&&context?.ime!==null&&context?.ime!==undefined?w+'x'+h+':'+context.ime:null;
+  }
+  async function captureSendTarget(c,session,p){
+    const context=await phoneContext(session);
+    if(active!==session||!unlocked())return;
+    const layout=sendLayout(session,context);
+    if(!context?.chat||!layout||p.videoWidth!==session.decoder.width||p.videoHeight!==session.decoder.height){
+      status.textContent='Setup canceled: open ChatGPT with its Send arrow visible, then try again.';return;
+    }
+    (session.sendTargets??={})[layout]=p;
+    status.textContent='ChatGPT Send target set for this keyboard layout. Press Enter to send.';
+  }
   async function pressPhoneEnter(c,session){
     const current=()=>active===session&&!busy&&!stopping&&unlocked();
     if(!current())return;
-    const shell=session?.adb?.subprocess?.shellProtocol;
-    if(!shell){await key(c,66);return;}
-    const run=command=>shell.spawnWaitText(command);
-    let focused;
-    try{focused=await run(focusedWindowCommand);}catch{if(current())await key(c,66);return;}
+    let context;
+    try{context=await phoneContext(session);}catch{if(current())status.textContent='Enter: could not check foreground app.';return;}
     if(!current())return;
-    if(!isChatGptWindow(focused.stdout||'')){await key(c,66);return;}
+    if(!context){await key(c,66);return;}
+    if(!context.chat){await key(c,66);return;}
+    const layout=sendLayout(session,context),saved=layout&&session.sendTargets?.[layout];
+    if(saved){
+      // The user explicitly selected this button position in this app and keyboard layout.
+      const fresh=await phoneContext(session);
+      if(!current()||!fresh?.chat||sendLayout(session,fresh)!==layout){status.textContent='Send canceled: phone layout changed.';return;}
+      await c.injectTouch({...saved,action:0,pointerId:ScrcpyPointerId.Finger,pressure:1,actionButton:0,buttons:0});
+      await c.injectTouch({...saved,action:1,pointerId:ScrcpyPointerId.Finger,pressure:0,actionButton:0,buttons:0});
+      if(current())status.textContent='ChatGPT Send target tapped.';return;
+    }
     try{
-      const dump=await run("umask 077; f=$(mktemp /data/local/tmp/workspace-ui.XXXXXX) || exit 1; trap 'rm -f \"$f\"' EXIT; timeout 8 uiautomator dump \"$f\" >/dev/null && cat \"$f\"");
+      const run=command=>context.shell.spawnWaitText(command);
+      const dump=await run("umask 077; d=$(mktemp -d /data/local/tmp/workspace-ui.XXXXXX) || exit 1; trap 'rm -rf \"$d\"' EXIT; timeout 15 uiautomator dump \"$d/window.xml\" >/dev/null && cat \"$d/window.xml\"");
       if(!current())return;
       const p=dump.exitCode===0?findChatGptSend(dump.stdout):null;
-      if(!p){status.textContent='ChatGPT Send button not found. Tap Send on the phone screen.';return;}
-      // Recheck focus immediately before tapping; never guess a button coordinate.
+      if(!p){status.textContent='Send not detected. Open Controls > Set ChatGPT Send and click its arrow once.';return;}
+      const fresh=await phoneContext(session);
+      if(!current()||!fresh?.chat){status.textContent='ChatGPT Send canceled; app changed.';return;}
       const result=await run("if "+focusedWindowCommand+" | grep -q 'com\\.openai\\.chatgpt/'; then input tap "+p.x+" "+p.y+"; else exit 2; fi");
       if(current())status.textContent=result.exitCode===0?'ChatGPT Send pressed.':'ChatGPT Send canceled; app changed.';
-    }catch{if(current())status.textContent='ChatGPT Send unavailable. Tap Send on the phone screen.';}
+    }catch{if(current())status.textContent='Send detection unavailable. Use Controls > Set ChatGPT Send.';}
   }
   function bindInput(s,canvas){
     let pointer=null;
@@ -396,7 +433,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const p=pos(e);if(!p)return;
       void send(c=>c.injectTouch({...p,action,pointerId:ScrcpyPointerId.Finger,pressure:action===1?0:1,actionButton:0,buttons:0}));
     }
-    canvas.addEventListener('pointerdown',e=>{if(e.button!==0||pointer!==null)return;e.preventDefault();canvas.focus();pointer=e.pointerId;canvas.setPointerCapture(e.pointerId);touch(e,0);});
+    canvas.addEventListener('pointerdown',e=>{if(e.button!==0||pointer!==null)return;e.preventDefault();canvas.focus();if(s.sendTargetArmed){s.sendTargetArmed=false;const p=pos(e);if(p)void send((c,session)=>captureSendTarget(c,session,p));return;}pointer=e.pointerId;canvas.setPointerCapture(e.pointerId);touch(e,0);});
     canvas.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;e.preventDefault();touch(e,2);});
     const release=e=>{if(pointer!==e.pointerId)return;touch(e,1);pointer=null;};
     canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
