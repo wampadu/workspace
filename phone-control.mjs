@@ -7,7 +7,7 @@ import { BitmapVideoFrameRenderer, WebCodecsVideoDecoder } from '@yume-chan/scrc
 import { ReadableStream, WritableStream } from '@yume-chan/stream-extra';
 
 // Phone video and inputs stay on this device's browser and USB connection.
-// No remote relay, device enumeration upload, clipboard synchronization, or auto-connect.
+// No remote relay, device enumeration upload, or auto-connect. Optional text clipboard sharing stays local.
 document.addEventListener('DOMContentLoaded', () => {
   const old = document.getElementById('webframe');
   const panel = old?.closest('.panel');
@@ -113,7 +113,25 @@ document.addEventListener('DOMContentLoaded', () => {
     else status.textContent='Send setup canceled.';
   });
   const clearSend=button('Clear Send target',()=>{if(active){active.sendTargets={};active.sendTargetArmed=false;status.textContent='Saved Send positions cleared.';}});
-  controls.push(text,type,setSend,clearSend);
+  const clipboardToggle=button('Clipboard: off',()=>{
+    const session=active;if(!session?.client?.controller||busy||stopping||!unlocked())return;
+    session.clipboardEnabled=!session.clipboardEnabled;
+    if(!session.clipboardEnabled)session.pendingClipboard=undefined;
+    updateButtons();
+    status.textContent=session.clipboardEnabled?'Clipboard on · copy on phone or Ctrl+V on phone screen.':'Clipboard sharing off.';
+  });
+  const copyPhone=button('Copy phone text',()=>{
+    const session=active;if(!clipboardReady(session))return;
+    if(session.pendingClipboard===undefined){status.textContent='Copy some text on the phone first.';return;}
+    void writePhoneClipboard(session,session.pendingClipboard);
+  });
+  const pastePhone=button('Paste laptop text',()=>{
+    const session=active;if(!clipboardReady(session))return;
+    if(!navigator.clipboard?.readText){status.textContent='Clipboard read unavailable. Focus the phone screen and press Ctrl+V.';return;}
+    void navigator.clipboard.readText().then(value=>{if(clipboardReady(session)&&value)pasteToPhone(session,value)}).catch(()=>{if(clipboardReady(session))status.textContent='Clipboard permission denied. Focus the phone screen and press Ctrl+V.';});
+  });
+  clipboardToggle.title='Share text between your phone and this computer over USB. Off by default for each connection.';
+  controls.push(text,type,setSend,clearSend,clipboardToggle,copyPhone,pastePhone);
   let active = null, generation = 0, busy = false, inputChain = Promise.resolve(), stopping = false;
   const picker=document.createElement('div');picker.id='phoneDevicePicker';picker.hidden=true;picker.setAttribute('role','dialog');picker.setAttribute('aria-modal','false');
   picker.style.cssText='display:none;position:absolute;z-index:10;left:50%;bottom:8px;transform:translateX(-50%);box-sizing:border-box;width:min(340px,95%);max-height:95%;overflow:auto;padding:12px;border:1px solid #ddd;border-radius:9px;background:#fff;color:#333;box-shadow:0 8px 32px #0002';
@@ -275,6 +293,9 @@ document.addEventListener('DOMContentLoaded', () => {
     wirelessButton.disabled=busy||stopping||!!active;
     disconnect.disabled=stopping||(!busy&&!active&&!wirelessFrame);
     controls.forEach(b=>b.disabled=!active?.client?.controller||busy||stopping);
+    clipboardToggle.textContent=active?.clipboardEnabled?'Clipboard: on':'Clipboard: off';
+    clipboardToggle.setAttribute('aria-pressed',String(!!active?.clipboardEnabled));
+    copyPhone.disabled=pastePhone.disabled=!clipboardReady(active);
   }
   function unlocked(){return !document.body.classList.contains('workspace-locked');}
   async function cleanup(s) {
@@ -284,6 +305,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {s.decoder?.dispose();}catch{}
     try {await s.adb?.close();}catch{}
     try {if(s.device?.raw?.opened)await s.device.raw.close();}catch{}
+    s.pendingClipboard=undefined;s.lastLaptopPaste=undefined;s.clipboardEnabled=false;
     s.canvas?.remove();
   }
   async function stop(message='Disconnected.') {
@@ -315,9 +337,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const data=new Uint8Array(await r.arrayBuffer());current();
       await AdbScrcpyClient.pushServer(s.adb,new ReadableStream({start(c){c.enqueue(data);c.close();}}),DefaultServerPath);current();
       s.client=await AdbScrcpyClient.start(s.adb,DefaultServerPath,new AdbScrcpyOptions3_3_3({
-        video:true,videoCodec:'h264',audio:false,control:true,clipboardAutosync:false,maxSize:1080,maxFps:30,videoBitRate:4000000,stayAwake:false,cleanup:true,logLevel:'warn'
+        video:true,videoCodec:'h264',audio:false,control:true,clipboardAutosync:true,maxSize:1080,maxFps:30,videoBitRate:4000000,stayAwake:false,cleanup:true,logLevel:'warn'
       }));current();
       void s.client.output.pipeTo(new WritableStream({write(){}})).catch(()=>{});
+      attachClipboard(s);
       const video=await s.client.videoStream;current();
       const renderer=new BitmapVideoFrameRenderer();
       const decoder=new WebCodecsVideoDecoder({codec:video.metadata.codec,renderer});s.decoder=decoder;
@@ -420,6 +443,41 @@ document.addEventListener('DOMContentLoaded', () => {
       if(current())status.textContent=result.exitCode===0?'ChatGPT Send pressed.':'ChatGPT Send canceled; app changed.';
     }catch{if(current())status.textContent='Send detection unavailable. Use Controls > Set ChatGPT Send.';}
   }
+  // Clipboard payloads are never persisted, logged, or sent to a backend.
+  function clipboardReady(session){return !!session&&active===session&&!!session.client?.controller&&session.clipboardEnabled===true&&!busy&&!stopping&&unlocked();}
+  async function writePhoneClipboard(session,value){
+    if(!clipboardReady(session)||typeof value!=='string')return;
+    if(!document.hasFocus()||!navigator.clipboard?.writeText){status.textContent='Phone text copied. Focus Workspace and use Controls > Copy phone text.';return;}
+    try{
+      await navigator.clipboard.writeText(value);
+      if(clipboardReady(session))status.textContent='Phone text copied to laptop.';
+    }catch{if(clipboardReady(session))status.textContent='Browser blocked clipboard write. Use Controls > Copy phone text.';}
+  }
+  function receivePhoneClipboard(session,value){
+    if(!clipboardReady(session)||typeof value!=='string')return;
+    if(value===session.lastLaptopPaste){session.lastLaptopPaste=undefined;return;}
+    session.lastLaptopPaste=undefined;
+    session.pendingClipboard=value;
+    void writePhoneClipboard(session,value);
+  }
+  function pasteToPhone(session,value){
+    if(!clipboardReady(session)||typeof value!=='string'||!value)return;
+    // Scrcpy supports text only, with a maximum clipboard payload of 256 KiB less protocol overhead.
+    if(new TextEncoder().encode(value).length>250000){status.textContent='Clipboard text too large. Paste a smaller selection.';return;}
+    void send(async(c,connected)=>{
+      if(connected!==session||!clipboardReady(session))return;
+      session.lastLaptopPaste=value;
+      try{
+        await c.setClipboard({sequence:0n,paste:true,content:value});
+        if(clipboardReady(session))status.textContent='Laptop text pasted on phone.';
+      }catch(e){session.lastLaptopPaste=undefined;throw e;}
+    });
+  }
+  function attachClipboard(session){
+    if(!session.client.clipboard)return;
+    // Always drain the stream, even with sharing disabled, to avoid backpressure.
+    void session.client.clipboard.pipeTo(new WritableStream({write(value){receivePhoneClipboard(session,value)}}),{signal:session.abort.signal}).catch(()=>{if(clipboardReady(session))status.textContent='Phone clipboard stream unavailable.';});
+  }
   function bindInput(s,canvas){
     let pointer=null;
     function pos(e){
@@ -438,7 +496,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const release=e=>{if(pointer!==e.pointerId)return;touch(e,1);pointer=null;};
     canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
     canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
-    canvas.addEventListener('keydown',e=>{if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!e.repeat)void send(pressPhoneEnter);return;}const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
+    canvas.addEventListener('paste',e=>{
+      if(!clipboardReady(s))return;
+      const value=e.clipboardData?.getData('text/plain');
+      if(typeof value==='string'&&value){e.preventDefault();e.stopPropagation();pasteToPhone(s,value);}
+    });
+    canvas.addEventListener('keydown',e=>{
+      if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&!e.isComposing&&clipboardReady(s)&&e.key.toLowerCase()==='c'){
+        e.preventDefault();if(!e.repeat)void send(c=>key(c,278));return;
+      }
+      // Do not cancel Ctrl+V: the browser's native paste event supplies the authorized clipboard text.
+      if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!e.repeat)void send(pressPhoneEnter);return;}const codes={Backspace:67,Enter:66,Escape:4,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,Delete:112};if(codes[e.key]){e.preventDefault();void send(c=>key(c,codes[e.key]));}else if(e.key.length===1){e.preventDefault();void send(c=>c.injectText(e.key));}});
   }
   new MutationObserver(()=>{if(!unlocked()){hideWireless();if(wirelessFrame)closeWirelessViewer();if(!picker.hidden)hidePicker();if(active||busy)void stop('Workspace locked. Phone disconnected.');}}).observe(document.body,{attributes:true,attributeFilter:['class']});
   window.addEventListener('pagehide',()=>{if(wirelessFrame)closeWirelessViewer();if(active||busy)void stop();});
