@@ -1,0 +1,57 @@
+name: Isolated mp4yt upstream gateway test
+on:
+  push:
+    branches: ['test/mp4yt-gateway']
+    paths: ['.github/workflows/mp4yt-test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch exact mp4yt source and validate syntax
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/mp4yt"
+          git -C "$RUNNER_TEMP/mp4yt" remote add origin https://github.com/Nitiien/mp4yt.git
+          git -C "$RUNNER_TEMP/mp4yt" fetch --depth=1 origin 133557b2d1b95c3a60614c009444690aabd19eec
+          git -C "$RUNNER_TEMP/mp4yt" checkout --detach FETCH_HEAD
+          cd "$RUNNER_TEMP/mp4yt"
+          if node --check worker.js; then echo 'Worker syntax: PASS'; else echo 'Worker syntax: FAIL (testing separate Node gateway)'; fi
+          node --check backend/server.js
+          docker build -t mp4yt-gateway-test backend
+      - name: Start private upstream Cobalt 11 and mp4yt gateway
+        run: |
+          set -euo pipefail
+          docker network create mp4yt-test
+          docker run -d --name mp4yt-cobalt --network mp4yt-test --network-alias cobalt --cap-drop ALL --security-opt no-new-privileges --read-only -e API_URL=http://cobalt:9000/ ghcr.io/imputnet/cobalt:11
+          docker run -d --name mp4yt-gateway --network mp4yt-test --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:4000:4000 -e PORT=4000 -e COBALT_API_URL=http://cobalt:9000/ -e PUBLIC_API_URL=http://127.0.0.1:4000 -e ALLOWED_ORIGINS=https://wampadu.github.io mp4yt-gateway-test
+          for i in {1..20}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:4000/health >/dev/null && docker exec mp4yt-gateway node -e 'fetch("http://cobalt:9000/").then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'; then
+              echo 'Gateway and Cobalt health: PASS'
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Verify one openly licensed sample through the original gateway
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --max-time 30 -H 'Content-Type: application/json' -H 'Origin: https://wampadu.github.io' --data '{"url":"https://www.youtube.com/watch?v=aqz-KE-bpKQ","quality":"360","mode":"auto"}' -o "$RUNNER_TEMP/response.json" -w '%{http_code}' http://127.0.0.1:4000/api/extract)
+          echo "Gateway HTTP: $status"
+          if [ "$status" != 200 ]; then
+            node -e 'let x=require(process.argv[1]);console.log("Gateway result:",x.error||"error")' "$RUNNER_TEMP/response.json"
+            docker logs mp4yt-gateway 2>&1 | grep -oE 'error\.api\.youtube\.[a-z_]+|Sign in to confirm|LOGIN_REQUIRED' | sort -u || true
+            exit 1
+          fi
+          node -e 'let x=require(process.argv[1]);console.log("Cobalt result:",x.status);if(x.status!=="tunnel"||!x.url)process.exit(1);let u=new URL(x.url);if(u.origin!=="http://127.0.0.1:4000"||u.pathname!=="/tunnel")process.exit(1);require("fs").writeFileSync(process.argv[2],u.href)' "$RUNNER_TEMP/response.json" "$RUNNER_TEMP/sample-url"
+          curl -fsS --max-time 90 --max-filesize 33554432 "$(cat "$RUNNER_TEMP/sample-url")" -o "$RUNNER_TEMP/sample.mp4"
+          ffprobe -v error -show_entries stream=codec_type,codec_name -of json "$RUNNER_TEMP/sample.mp4" > "$RUNNER_TEMP/probe.json"
+          node -e 'const p=require(process.argv[1]);if(!p.streams.some(s=>s.codec_type==="video")||!p.streams.some(s=>s.codec_type==="audio"))process.exit(1);console.log("Complete MP4 stream verification: PASS")' "$RUNNER_TEMP/probe.json"
+      - name: Remove private test services
+        if: always()
+        run: |
+          docker rm -f mp4yt-gateway mp4yt-cobalt || true
+          docker network rm mp4yt-test || true
+          rm -f "$RUNNER_TEMP/sample.mp4" "$RUNNER_TEMP/sample-url" "$RUNNER_TEMP/response.json"
