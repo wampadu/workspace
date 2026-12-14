@@ -1,0 +1,44 @@
+name: Temporary IPv6 connectivity and licensed sample test
+on:
+  push:
+    branches: ['test/ipv6-connectivity']
+    paths: ['.github/workflows/ipv6-test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Check native IPv6 connectivity
+        id: ipv6
+        shell: bash
+        run: |
+          set -euo pipefail
+          if curl -6 -fsS --max-time 10 https://www.cloudflare.com/cdn-cgi/trace >/dev/null; then
+            echo 'IPv6 connectivity: PASS'
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Native IPv6 unavailable on this runner'
+            echo 'available=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test one openly licensed sample over IPv6
+        if: steps.ipv6.outputs.available == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o "$RUNNER_TEMP/yt-dlp"
+          chmod +x "$RUNNER_TEMP/yt-dlp"
+          "$RUNNER_TEMP/yt-dlp" --version
+          set +e
+          timeout 90 "$RUNNER_TEMP/yt-dlp" --ignore-config -6 --no-playlist --no-cache-dir --retries 0 --fragment-retries 0 --max-filesize 32M -f 'b[ext=mp4][height<=360]' -o "$RUNNER_TEMP/sample.%(ext)s" 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' > "$RUNNER_TEMP/ipv6.log" 2>&1
+          rc=$?
+          set -e
+          echo "Download exit code: $rc"
+          if grep -qiE 'Sign in to confirm|LOGIN_REQUIRED|HTTP Error 403' "$RUNNER_TEMP/ipv6.log"; then echo 'YouTube access refused'; exit 1; fi
+          if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/sample.mp4" ]; then echo 'No complete MP4 obtained'; exit 1; fi
+          ffprobe -v error -show_entries format=format_name,duration,size -of default=noprint_wrappers=1 "$RUNNER_TEMP/sample.mp4"
+          echo 'MP4 verification: PASS'
+      - name: Remove test files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sample.mp4" "$RUNNER_TEMP/ipv6.log"
