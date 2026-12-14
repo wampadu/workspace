@@ -224,6 +224,7 @@ jobs:
             await page.locator('#go:enabled').waitFor({timeout:60000});
             await page.locator('#localvideo').setInputFiles(tmp+'/fixture-video.mp4');
             await page.locator('#localaudio').setInputFiles(tmp+'/fixture-audio.m4a');
+            await page.locator('details').filter({hasText:'Test merging your own local files'}).locator('summary').click();
             await page.locator('#localmerge').click();
             await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('MP4 received:'),{},{timeout:150000}).catch(async e=>{throw Error(await page.locator('#status').innerText())});
             const data=await page.evaluate(async()=>Array.from(new Uint8Array(await (await fetch(document.querySelector('#save').href)).arrayBuffer())));
