@@ -134,6 +134,9 @@ jobs:
           for d in build/phone-deps/node_modules/@yume-chan/*; do
             if [ -f "$d/LICENSE" ]; then cp "$d/LICENSE" "build/site/licenses/$(basename "$d")-LICENSE.txt"; fi
           done
+      - name: Include optional temporary MP4 tester
+        run: |
+          if [ -f converter-test.html ]; then cp converter-test.html build/site/converter-test.html; fi
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
