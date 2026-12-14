@@ -1,0 +1,87 @@
+name: Cloudflare-native ytdl-core compatibility test
+on:
+  push:
+    branches: ['test/cloudflare-ytdl-core']
+    paths: ['.github/workflows/cloudflare-ytdl-test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and bundle pinned upstream source
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git init upstream-ytdl
+          git -C upstream-ytdl remote add origin https://github.com/leahxt/ytdl-core.git
+          git -C upstream-ytdl fetch --depth=1 origin 0cd4bf49f6b384b90030230bd9343a615c2cdd52
+          git -C upstream-ytdl checkout --detach FETCH_HEAD
+          mkdir worker-test
+          cd worker-test
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund --save-exact ../upstream-ytdl wrangler@4.50.0
+          cat > wrangler.toml <<'EOF'
+          name = "isolated-ytdl-compatibility"
+          main = "index.mjs"
+          compatibility_date = "2025-11-01"
+          compatibility_flags = ["nodejs_compat"]
+          EOF
+          cat > index.mjs <<'EOF'
+          import ytdl from '@distube/ytdl-core';
+          export default {
+            async fetch(request) {
+              const path=new URL(request.url).pathname;
+              if(path==='/health')return Response.json({loaded:typeof ytdl.getInfo==='function',version:ytdl.version});
+              if(path!=='/sample')return new Response('Not found',{status:404});
+              try{
+                // One licensed sample. Ordinary web player only; no account cookies or fallback on refusal.
+                const info=await ytdl.getInfo('https://www.youtube.com/watch?v=aqz-KE-bpKQ',{playerClients:['WEB'],requestOptions:{retries:0}});
+                const format=(info.formats||[]).find(f=>f.hasAudio&&f.hasVideo&&f.container==='mp4'&&Number(f.height||0)<=360&&f.url);
+                if(!format)return Response.json({result:'no suitable progressive MP4',count:info.formats?.length||0},{status:422});
+                const url=new URL(format.url);
+                if(url.protocol!=='https:'||!url.hostname.endsWith('.googlevideo.com'))return Response.json({result:'unsupported media host'},{status:422});
+                const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(45000)});
+                if(!r.ok)return Response.json({result:'upstream HTTP '+r.status},{status:422});
+                const max=32*1024*1024;
+                if(Number(r.headers.get('content-length'))>max){await r.body?.cancel();return Response.json({result:'sample too large'},{status:422})}
+                let total=0;
+                const bounded=new TransformStream({transform(chunk,controller){total+=chunk.byteLength;if(total>max)throw Error('sample too large');controller.enqueue(chunk)}});
+                return new Response(r.body.pipeThrough(bounded),{headers:{'content-type':'video/mp4'}});
+              }catch(e){
+                const message=String(e.message||e).replace(/https?:\/\/[^\s]+/g,'[URL omitted]').slice(0,500);
+                return Response.json({result:'retrieval failed',message},{status:422});
+              }
+            }
+          };
+          EOF
+          npx wrangler deploy --dry-run --outdir dist
+          echo 'Worker bundle: PASS'
+      - name: Verify in local Cloudflare Workers runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/worker-test"
+          npx wrangler dev --local --ip 127.0.0.1 --port 8787 > "$RUNNER_TEMP/worker.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:8787/health > "$RUNNER_TEMP/health.json"; then break; fi
+            sleep 1
+          done
+          test -s "$RUNNER_TEMP/health.json" || { tail -30 "$RUNNER_TEMP/worker.log"; exit 1; }
+          node -e 'const h=require(process.argv[1]);console.log("Runtime:",h);if(!h.loaded)process.exit(1)' "$RUNNER_TEMP/health.json"
+          status=$(curl -sS --max-time 75 --max-filesize 33554432 -o "$RUNNER_TEMP/sample.bin" -w '%{http_code}' http://127.0.0.1:8787/sample)
+          if [ "$status" != 200 ]; then
+            echo "Sample HTTP $status"
+            head -c 600 "$RUNNER_TEMP/sample.bin"
+            echo
+            exit 1
+          fi
+          ffprobe -v error -show_entries stream=codec_type,codec_name -of json "$RUNNER_TEMP/sample.bin" > "$RUNNER_TEMP/probe.json"
+          node -e 'const p=require(process.argv[1]);if(!p.streams.some(s=>s.codec_type==="video")||!p.streams.some(s=>s.codec_type==="audio"))process.exit(1);console.log("Complete playable-stream MP4 check: PASS")' "$RUNNER_TEMP/probe.json"
+      - name: Clean up
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sample.bin" "$RUNNER_TEMP/worker.log"
