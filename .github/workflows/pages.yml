@@ -176,6 +176,64 @@ jobs:
           test -s "$RUNNER_TEMP/ytdown-artifact/wasm/ytdown_wasm_bg.wasm"
           mkdir -p build/site/ytdown-test
           cp -a "$RUNNER_TEMP/ytdown-artifact/." build/site/ytdown-test/
+      - name: Test Ytdown split-stream merge in Chromium and publish only if it passes
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          test -s build/site/ytdown-test/wasm/ytdown_wasm_bg.wasm
+          stage="$RUNNER_TEMP/ytdown-mux-v2"
+          deps="$RUNNER_TEMP/ytdown-mux-deps"
+          mkdir -p "$stage" "$deps"
+          cp -a build/site/ytdown-test/. "$stage/"
+          git fetch --depth=1 origin ad69e8484e325dc5e552172b12352b5231593b29
+          git show FETCH_HEAD:ytdown-test/index.html > "$stage/index.html"
+          npm install --prefix "$deps" --no-audit --no-fund --ignore-scripts --save-exact @ffmpeg/ffmpeg@0.12.15 @ffmpeg/core@0.12.10 playwright@1.51.1
+          mkdir -p "$stage/ffmpeg/api" "$stage/ffmpeg/core"
+          cp -a "$deps/node_modules/@ffmpeg/ffmpeg/dist/esm/." "$stage/ffmpeg/api/"
+          cp -a "$deps/node_modules/@ffmpeg/core/dist/esm/." "$stage/ffmpeg/core/"
+          for package in ffmpeg core; do
+            for file in LICENSE LICENSE.md LICENSE.txt; do
+              if [ -f "$deps/node_modules/@ffmpeg/$package/$file" ]; then
+                cp "$deps/node_modules/@ffmpeg/$package/$file" "$stage/ffmpeg/$package-$file"
+              fi
+            done
+          done
+          printf '%s\n' 'FFmpeg.wasm wrapper and single-thread core: https://github.com/ffmpegwasm/ffmpeg.wasm/releases' 'Wrapper 0.12.15, core 0.12.10. Source/build scripts and license details: https://github.com/ffmpegwasm/ffmpeg.wasm' > "$stage/ffmpeg/SOURCE.txt"
+          # Test synthetic media only; no external media retrieval or credentials.
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=160x120:r=15 -t 1 -c:v libx264 -pix_fmt yuv420p "$RUNNER_TEMP/fixture-video.mp4"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i sine=frequency=440:sample_rate=44100 -t 1 -c:a aac "$RUNNER_TEMP/fixture-audio.m4a"
+          export TEST_STAGE="$stage"
+          export TEST_TEMP="$RUNNER_TEMP"
+          cd "$deps"
+          if ! command -v google-chrome >/dev/null; then npx playwright install chromium; else export TEST_CHROME="$(command -v google-chrome)"; fi
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import http from 'node:http';
+          const root=process.env.TEST_STAGE,tmp=process.env.TEST_TEMP;
+          const types={'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm'};
+          const server=http.createServer((req,res)=>{const name=new URL(req.url,'http://localhost').pathname;const file=path.resolve(root,'.'+(name==='/'?'/index.html':name));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return}res.setHeader('Content-Type',types[path.extname(file)]||'application/octet-stream');fs.createReadStream(file).pipe(res)});
+          await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+          let browser;
+          try{
+            browser=await chromium.launch({headless:true,executablePath:process.env.TEST_CHROME||undefined,args:['--no-sandbox']});
+            const page=await browser.newPage();
+            page.on('pageerror',e=>console.log('Browser error:',e.message));
+            await page.goto('http://127.0.0.1:'+server.address().port+'/');
+            await page.locator('#go:enabled').waitFor({timeout:60000});
+            await page.locator('#localvideo').setInputFiles(tmp+'/fixture-video.mp4');
+            await page.locator('#localaudio').setInputFiles(tmp+'/fixture-audio.m4a');
+            await page.locator('#localmerge').click();
+            await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('MP4 received:'),{},{timeout:150000}).catch(async e=>{throw Error(await page.locator('#status').innerText())});
+            const data=await page.evaluate(async()=>Array.from(new Uint8Array(await (await fetch(document.querySelector('#save').href)).arrayBuffer())));
+            fs.writeFileSync(tmp+'/fixture-merged.mp4',Buffer.from(data));
+            console.log('Browser-side MP4 mux completed.');
+          }finally{await browser?.close();server.close();}
+          JS
+          ffprobe -v error -show_entries stream=codec_type,codec_name -of json "$RUNNER_TEMP/fixture-merged.mp4" > "$RUNNER_TEMP/fixture-probe.json"
+          node -e 'const p=require(process.argv[1]);if(!p.streams.some(s=>s.codec_type==="video"&&s.codec_name==="h264")||!p.streams.some(s=>s.codec_type==="audio"&&s.codec_name==="aac"))process.exit(1);console.log("Verified H.264 video and AAC audio in merged MP4: PASS")' "$RUNNER_TEMP/fixture-probe.json"
+          cp -a "$stage/." "$GITHUB_WORKSPACE/build/site/ytdown-test/"
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
