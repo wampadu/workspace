@@ -27,6 +27,7 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/newpipe/browser-wrapper/webdemo"
           printf '%s' 'newpipe-local-fixture' > fixture.txt
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; fi
           ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=160x120:r=15 -f lavfi -i sine=frequency=440 -t 1 -c:v libx264 -pix_fmt yuv420p -c:a aac fixture.mp4
           cat > compatibility.html <<'HTML'
           <!doctype html><meta charset="utf-8"><script src="browser-wrapper.wasm-runtime.js"></script><pre id="result">loading</pre><video id="v" controls muted></video>
@@ -40,8 +41,8 @@ jobs:
               const v=document.getElementById("v");
               const media=await fetch("fixture.mp4");
               if(!media.ok)throw Error("Fixture unavailable");
-              v.src=URL.createObjectURL(await media.blob());
-              await new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=reject;});
+              const blob=await media.blob();
+              await new Promise((resolve,reject)=>{v.onloadedmetadata=resolve;v.onerror=reject;v.src=URL.createObjectURL(blob);});
               if(hello!=="Hello"||id!=="dQw4w9WgXcQ"||!fixture.includes("newpipe-local-fixture")||v.videoWidth!==160||v.videoHeight!==120)throw Error("Unexpected fixture result");
               document.getElementById("result").textContent="PASS: WASM loaded, upstream URL parser, local HTTP transport, MP4 preview";
             }catch(e){document.getElementById("result").textContent="FAIL: "+String(e);}
