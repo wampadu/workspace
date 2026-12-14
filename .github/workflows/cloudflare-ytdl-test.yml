@@ -22,7 +22,10 @@ jobs:
           mkdir worker-test
           cd worker-test
           npm init -y >/dev/null
-          npm install --no-audit --no-fund --save-exact ../upstream-ytdl wrangler@4.50.0
+          # Pack the checkout as a real npm package instead of a symlink.
+          npm pack ../upstream-ytdl --pack-destination . >/dev/null
+          npm install --no-audit --no-fund --save-exact ./distube-ytdl-core-4.16.5.tgz wrangler@4.50.0
+          npm ls m3u8stream sax
           cat > wrangler.toml <<'EOF'
           name = "isolated-ytdl-compatibility"
           main = "index.mjs"
