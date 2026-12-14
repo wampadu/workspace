@@ -1,4 +1,4 @@
-name: Temporary WARP connectivity test
+name: Temporary WARP and licensed video test
 on:
   push:
     branches: ['test/warp-connectivity']
@@ -8,7 +8,7 @@ permissions:
 jobs:
   connectivity:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - name: Install official Linux client
         shell: bash
@@ -39,6 +39,26 @@ jobs:
           echo 'WARP connection: FAIL'
           warp-cli status
           exit 1
+      - name: Test authorized sample MP4
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o "$RUNNER_TEMP/yt-dlp"
+          chmod +x "$RUNNER_TEMP/yt-dlp"
+          "$RUNNER_TEMP/yt-dlp" --version
+          # Openly licensed Big Buck Bunny sample. Stop at any access refusal.
+          url='https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+          log="$RUNNER_TEMP/sample.log"
+          set +e
+          timeout 90 "$RUNNER_TEMP/yt-dlp" --ignore-config --proxy socks5h://127.0.0.1:40000 --no-playlist --no-cache-dir --retries 0 --fragment-retries 0 --max-filesize 32M -f 'b[ext=mp4][height<=360]' -o "$RUNNER_TEMP/sample.%(ext)s" "$url" >"$log" 2>&1
+          rc=$?
+          set -e
+          echo "Download exit code: $rc"
+          if grep -qiE 'Sign in to confirm|LOGIN_REQUIRED|HTTP Error 403' "$log"; then echo 'YouTube access refused'; exit 1; fi
+          if [ "$rc" -ne 0 ] || [ ! -s "$RUNNER_TEMP/sample.mp4" ]; then echo 'No complete MP4 obtained'; exit 1; fi
+          ffprobe -v error -show_entries format=format_name,duration,size -of default=noprint_wrappers=1 "$RUNNER_TEMP/sample.mp4"
+          echo 'MP4 verification: PASS'
+          rm -f "$RUNNER_TEMP/sample.mp4"
       - name: Clean up registration
         if: always()
         run: |
