@@ -137,6 +137,32 @@ jobs:
       - name: Include optional temporary MP4 tester
         run: |
           if [ -f converter-test.html ]; then cp converter-test.html build/site/converter-test.html; fi
+          if [ -d converter-wasm ]; then cp -a converter-wasm build/site/converter-wasm; fi
+      - name: Build isolated original yt-dlp-wasm application
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/yt-dlp-wasm"
+          cd "$RUNNER_TEMP/yt-dlp-wasm"
+          git remote add origin https://github.com/Project516/yt-dlp-wasm.git
+          git fetch --depth=1 origin 0233413d79154d6bc1f6f363e5c20b9ba1fadebc
+          git checkout --detach FETCH_HEAD
+          # Use the original demo, original Vite configuration and npm-published wheel.
+          # Only configure the public deployment subpath and require a personal relay.
+          npx --yes --package=node@26 --package=pnpm@12.8.1 -- pnpm install --frozen-lockfile --filter @project516/yt-dlp-wasm-demo...
+          mkdir -p packages/yt-dlp-wasm/dist
+          curl --fail --location --retry 3 'https://cdn.jsdelivr.net/npm/@project516/yt-dlp-wasm@0.9.0/dist/yt_dlp-2026.12.12-py3-none-any.whl' -o packages/yt-dlp-wasm/dist/yt_dlp-2026.12.12-py3-none-any.whl
+          # The original public demo relay is not authorized for this origin.
+          sed -i "s/mode: 'demo'/mode: 'own'/g" apps/demo/src/main.js
+          sed -i 's/value="demo"/value="demo" disabled/g' apps/demo/index.html
+          sed -i 's/Rate limited, and for personal use only./Unavailable on this mirror. Configure your own authorized proxy./' apps/demo/index.html
+          cd apps/demo
+          npx --yes --package=node@26 --package=pnpm@12.8.1 -- pnpm exec vite build --base /workspace/converter-original/
+          test -f dist/index.html
+          mkdir -p "$GITHUB_WORKSPACE/build/site/converter-original"
+          cp -a dist/. "$GITHUB_WORKSPACE/build/site/converter-original/"
+          cp ../../LICENSE ../../LICENSE.upstream "$GITHUB_WORKSPACE/build/site/converter-original/"
+          printf '%s\n' 'Original application source: https://github.com/Project516/yt-dlp-wasm/tree/0233413d79154d6bc1f6f363e5c20b9ba1fadebc' 'Adaptations: deployment base, custom proxy default and demo proxy disabled.' > "$GITHUB_WORKSPACE/build/site/converter-original/SOURCE.txt"
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
