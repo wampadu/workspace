@@ -1,0 +1,61 @@
+name: Temporary PO token compatibility test
+on:
+  push:
+    branches: ['test/po-token-provider']
+    paths: ['.github/workflows/po-token-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Install matching converter and private provider
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux -o "$RUNNER_TEMP/yt-dlp"
+          chmod +x "$RUNNER_TEMP/yt-dlp"
+          "$RUNNER_TEMP/yt-dlp" --version
+          mkdir -p "$HOME/.config/yt-dlp/plugins"
+          curl -fsSL --retry 2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/2.0.2/bgutil-ytdlp-pot-provider.zip -o "$HOME/.config/yt-dlp/plugins/bgutil-ytdlp-pot-provider.zip"
+          docker run --name pot-test --rm -d --init -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:2.0.2-node
+          for i in {1..20}; do
+            if curl -fsS --max-time 2 http://127.0.0.1:4416/ping >/dev/null; then
+              echo 'Private provider health check: PASS'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Private provider health check: FAIL'
+          exit 1
+      - name: Compare extraction and media-format availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/yt-dlp"
+          # Publicly licensed Blender Foundation film; metadata/format check only.
+          url='https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+          for mode in baseline provider; do
+            opts=()
+            if [ "$mode" = baseline ]; then opts+=(--no-plugin-dirs); fi
+            log="$RUNNER_TEMP/pot-$mode.log"
+            set +e
+            timeout 85 "$tool" --ignore-config -v --no-playlist --simulate --check-formats --format 'b[ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]' --extractor-args 'youtube:player_client=mweb' "${opts[@]}" --print '%(id)s' "$url" >"$log" 2>&1
+            rc=$?
+            set -e
+            echo "$mode: exit code $rc"
+            grep -q 'PO Token Providers:.*bgutil' "$log" && echo "$mode: provider loaded" || true
+            grep -q 'Generating a .* PO Token' "$log" && echo "$mode: provider invoked" || true
+            grep -qi 'Sign in to confirm\|LOGIN_REQUIRED' "$log" && echo "$mode: login restriction reported" || true
+            grep -qi '403' "$log" && echo "$mode: HTTP 403 reported" || true
+            grep -qx 'aqz-KE-bpKQ' "$log" && echo "$mode: selected video format check returned a video ID" || true
+            # Do not publish raw verbose logs, which might contain tokens or signed URLs.
+          done
+      - name: Stop private test service
+        if: always()
+        run: docker stop pot-test || true
