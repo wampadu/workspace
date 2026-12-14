@@ -8,7 +8,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - name: Retrieve pinned upstream browser build
         run: |
@@ -78,3 +78,94 @@ jobs:
             if(!result.startsWith("PASS:"))process.exitCode=1;
           }finally{await browser?.close();server.close();}
           JS
+
+      - name: Test ordinary authorized sample access before extraction
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/newpipe-browser-test"
+          export DEMO="$RUNNER_TEMP/newpipe/browser-wrapper/webdemo"
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright';
+          import http from 'node:http';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const sample='https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+          const root=process.env.DEMO;
+          let denied=false;
+          const refusal=s=>/sign in to confirm|LOGIN_REQUIRED|UNPLAYABLE|captcha|confirm you.re not a bot/i.test(s);
+          function playerStatus(body){
+            const m=body.match(/(?:var\s+)?ytInitialPlayerResponse\s*=\s*(\{.*?\})\s*;/s);
+            try{return m?JSON.parse(m[1]).playabilityStatus?.status:JSON.parse(body).playabilityStatus?.status}catch{return undefined}
+          }
+          // Use a single ordinary watch-page request. Do not continue on a challenge.
+          const watch=await fetch(sample,{redirect:'manual',signal:AbortSignal.timeout(20000)});
+          const html=await watch.text();
+          const status=playerStatus(html);
+          console.log('Ordinary watch request:',watch.status,'player status:',status||'not available');
+          if(!watch.ok||status!=='OK'||refusal(html)){
+            console.log('Source not confirmed accessible; extraction stopped. No MP4 retrieved.');
+            process.exit(1);
+          }
+          const server=http.createServer(async(req,res)=>{
+            try{
+              const u=new URL(req.url,'http://localhost');
+              if(u.pathname==='/relay'){
+                if(denied){res.writeHead(403);res.end('Access refused');return}
+                const target=new URL(u.searchParams.get('url'));
+                if(target.protocol!=='https:'||target.port||target.username||target.password||!['www.youtube.com','youtube.com','youtubei.googleapis.com'].includes(target.hostname)){res.writeHead(403);res.end('Unsupported host');return}
+                if(req.method==='GET'&&target.pathname==='/watch'&&target.searchParams.get('v')==='aqz-KE-bpKQ'){res.setHeader('content-type','text/html');res.end(html);return}
+                // Limit the test to the ordinary web client; no alternate client fallback.
+                if(req.method==='POST'&&target.pathname==='/youtubei/v1/player'){
+                  let chunks=[];for await(const c of req)chunks.push(c);
+                  const body=Buffer.concat(chunks);
+                  const obj=JSON.parse(body.toString());
+                  if(obj.context?.client?.clientName!=='WEB'||obj.videoId!=='aqz-KE-bpKQ'){res.writeHead(403);res.end('Unsupported client');return}
+                  const r=await fetch(target,{method:'POST',headers:{'content-type':'application/json'},body,redirect:'manual',signal:AbortSignal.timeout(20000)});
+                  const b=await r.text();
+                  if(!r.ok||playerStatus(b)!=='OK'||refusal(b)){denied=true;res.writeHead(403);res.end('Access refused');return}
+                  res.setHeader('content-type','application/json');res.end(b);return
+                }
+                if(req.method==='GET'&&/^\/s\/player\//.test(target.pathname)){
+                  const r=await fetch(target,{redirect:'manual',signal:AbortSignal.timeout(20000)});
+                  if(!r.ok){denied=true;res.writeHead(403);res.end('Access refused');return}
+                  res.setHeader('content-type','text/javascript');res.end(await r.text());return
+                }
+                res.writeHead(403);res.end('Unsupported request');return
+              }
+              if(u.pathname==='/live.html'){
+                res.setHeader('content-type','text/html');
+                res.end('<script src="browser-wrapper.wasm-runtime.js"></script><pre id="out">loading</pre><script>(async()=>{try{const e=(await TeaVM.wasmGC.load("browser-wrapper.wasm")).exports;const r=e.getFirstProgressiveStreamUrl(location.origin+"/relay?url=","https://www.youtube.com/watch?v=aqz-KE-bpKQ");window.result=r;document.querySelector("#out").textContent="done";}catch(e){document.querySelector("#out").textContent="failed";}})()</script>');return
+              }
+              const file=path.resolve(root,'.'+u.pathname);
+              if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return}
+              res.setHeader('content-type',file.endsWith('.wasm')?'application/wasm':'text/javascript');fs.createReadStream(file).pipe(res)
+            }catch{denied=true;res.writeHead(502);res.end('Request failed')}
+          });
+          await new Promise(r=>server.listen(0,'127.0.0.1',r));
+          let browser;
+          try{
+            const origin='http://127.0.0.1:'+server.address().port;
+            browser=await chromium.launch({headless:true,executablePath:process.env.TEST_CHROME||'/usr/bin/google-chrome',args:['--no-sandbox']});
+            const page=await browser.newPage();
+            await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+            await page.goto(origin+'/live.html');
+            await page.waitForFunction(()=>document.querySelector('#out').textContent!=='loading',{},{timeout:45000});
+            const result=await page.evaluate(()=>window.result||'');
+            if(denied||!result.startsWith('https://')){console.log('NewPipe did not obtain an accessible progressive stream.');process.exitCode=1;}
+            else{
+              const media=new URL(result);
+              if(!media.hostname.endsWith('.googlevideo.com')||media.port||media.username||media.password)throw Error('Unsupported stream host');
+              const r=await fetch(media,{redirect:'error',signal:AbortSignal.timeout(60000)});
+              if(r.status!==200)throw Error('Media request refused: HTTP '+r.status);
+              const max=32*1024*1024;let size=0;const chunks=[];
+              for await(const c of r.body){size+=c.length;if(size>max)throw Error('Media size exceeds test limit');chunks.push(c)}
+              const data=Buffer.concat(chunks);
+              if(data.subarray(4,8).toString()!=='ftyp')throw Error('Not MP4');
+              fs.writeFileSync(process.env.RUNNER_TEMP+'/newpipe-sample.mp4',data);
+              console.log('Complete MP4 bytes:',size);
+            }
+          }finally{await browser?.close();server.close()}
+          JS
+          ffprobe -v error -show_entries stream=codec_type,codec_name -of json "$RUNNER_TEMP/newpipe-sample.mp4" > "$RUNNER_TEMP/newpipe-probe.json"
+          node -e 'const p=require(process.argv[1]);if(!p.streams.some(s=>s.codec_type==="video")||!p.streams.some(s=>s.codec_type==="audio"))process.exit(1);console.log("MP4 audio and video verified")' "$RUNNER_TEMP/newpipe-probe.json"
+          rm -f "$RUNNER_TEMP/newpipe-sample.mp4"
