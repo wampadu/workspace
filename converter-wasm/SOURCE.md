@@ -1,0 +1,3 @@
+# Temporary yt-dlp-wasm integration
+
+Uses Project516's [yt-dlp-wasm](https://github.com/Project516/yt-dlp-wasm), published package version 0.9.0 (AGPL-3.0-or-later and Unlicense upstream). [Published source](https://cdn.jsdelivr.net/npm/@project516/yt-dlp-wasm@0.9.0/) and [license](https://github.com/Project516/yt-dlp-wasm/blob/master/LICENSE). The local browser entry combines four upstream source modules; the worker imports the published worker. The modified source is in this directory. The existing demo relay is origin-restricted; use an authorized compatible relay with an access key, not the public demo relay. No cookies are supplied. Tester only.
