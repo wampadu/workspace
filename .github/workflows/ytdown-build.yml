@@ -1,0 +1,46 @@
+name: Build upstream Ytdown browser replica
+on:
+  push:
+    branches: ['test/ytdown-wasm']
+    paths: ['.github/workflows/ytdown-build.yml','ytdown-test/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch exact upstream source
+        run: |
+          git init "$RUNNER_TEMP/ytdown"
+          git -C "$RUNNER_TEMP/ytdown" remote add origin https://github.com/4thel00z/ytdown.git
+          git -C "$RUNNER_TEMP/ytdown" fetch --depth=1 origin 61e17067c2e6997d1b0799e1a07e3841b84b2d74
+          git -C "$RUNNER_TEMP/ytdown" checkout --detach FETCH_HEAD
+      - name: Install build tools
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-pack --locked
+      - name: Build original WebAssembly core
+        run: |
+          cd "$RUNNER_TEMP/ytdown/web"
+          wasm-pack build ../ytdown-wasm --target web --out-dir ../web/wasm
+          mkdir -p "$GITHUB_WORKSPACE/ytdown-test/wasm"
+          cp wasm/ytdown_wasm.js wasm/ytdown_wasm_bg.wasm "$GITHUB_WORKSPACE/ytdown-test/wasm/"
+          cp ../LICENSE-MIT ../LICENSE-APACHE "$GITHUB_WORKSPACE/ytdown-test/"
+      - name: Validate compiled engine
+        working-directory: ytdown-test
+        run: |
+          node --experimental-default-type=module --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import init,{Ytdown} from './wasm/ytdown_wasm.js';
+          await init({module_or_path:fs.readFileSync('./wasm/ytdown_wasm_bg.wasm')});
+          const engine=new Ytdown(async()=>{throw Error('No network in smoke test');});
+          console.log('Original WebAssembly constructor: PASS');
+          engine.free();
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytdown-browser-replica
+          path: ytdown-test/
+          retention-days: 7
