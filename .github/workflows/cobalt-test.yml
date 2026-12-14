@@ -1,0 +1,48 @@
+name: Temporary Cobalt compatibility test
+on:
+  push:
+    branches: ['test/cobalt-compatibility']
+    paths: ['.github/workflows/cobalt-test.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Build the isolated proposed Cobalt revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --filter=blob:none https://github.com/imputnet/cobalt.git "$RUNNER_TEMP/cobalt"
+          cd "$RUNNER_TEMP/cobalt"
+          git fetch --depth=1 origin refs/pull/1581/head
+          git checkout --detach FETCH_HEAD
+          git rev-parse HEAD
+          docker build --target api -t cobalt-test .
+      - name: Start a private test instance
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run -d --name cobalt-test --rm --cap-drop ALL --security-opt no-new-privileges -p 127.0.0.1:9000:9000 -e API_URL=http://127.0.0.1:9000/ cobalt-test
+          for i in {1..20}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:9000/ >/dev/null; then echo 'API health check: PASS'; exit 0; fi
+            sleep 2
+          done
+          echo 'API health check: FAIL'
+          exit 1
+      - name: Verify licensed sample using normal API
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sS --max-time 30 -H 'Accept: application/json' -H 'Content-Type: application/json' --data '{"url":"https://www.youtube.com/watch?v=aqz-KE-bpKQ","videoQuality":"360","youtubeVideoCodec":"h264","youtubeVideoContainer":"mp4","alwaysProxy":true,"localProcessing":"disabled"}' http://127.0.0.1:9000/ >"$RUNNER_TEMP/response.json"
+          node -e 'const x=require(process.argv[1]); console.log("API result:", x.status); if(x.error)console.log("API error:",x.error.code); if(x.status!=="tunnel"||!x.url)process.exit(1); const u=new URL(x.url); if(u.origin!=="http://127.0.0.1:9000")process.exit(1);require("fs").writeFileSync(process.argv[2],u.href)' "$RUNNER_TEMP/response.json" "$RUNNER_TEMP/sample-url"
+          curl -fsS --max-time 90 --max-filesize 33554432 "$(cat "$RUNNER_TEMP/sample-url")" -o "$RUNNER_TEMP/sample.mp4"
+          test -s "$RUNNER_TEMP/sample.mp4"
+          ffprobe -v error -show_entries format=format_name,duration,size -of default=noprint_wrappers=1 "$RUNNER_TEMP/sample.mp4"
+          echo 'MP4 verification: PASS'
+      - name: Stop test service
+        if: always()
+        run: |
+          docker stop cobalt-test || true
+          rm -f "$RUNNER_TEMP/sample.mp4" "$RUNNER_TEMP/sample-url" "$RUNNER_TEMP/response.json"
