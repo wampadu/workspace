@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -163,6 +164,18 @@ jobs:
           cp -a dist/. "$GITHUB_WORKSPACE/build/site/converter-original/"
           cp ../../LICENSE ../../LICENSE.upstream "$GITHUB_WORKSPACE/build/site/converter-original/"
           printf '%s\n' 'Original application source: https://github.com/Project516/yt-dlp-wasm/tree/0233413d79154d6bc1f6f363e5c20b9ba1fadebc' 'Adaptations: deployment base, custom proxy default and demo proxy disabled.' > "$GITHUB_WORKSPACE/build/site/converter-original/SOURCE.txt"
+      - name: Include temporary compiled Ytdown test (expires Dec 21)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ytdown-artifact"
+          gh run download 49223218374 --repo wampadu/workspace --name ytdown-browser-replica --dir "$RUNNER_TEMP/ytdown-artifact"
+          test -s "$RUNNER_TEMP/ytdown-artifact/index.html"
+          test -s "$RUNNER_TEMP/ytdown-artifact/wasm/ytdown_wasm_bg.wasm"
+          mkdir -p build/site/ytdown-test
+          cp -a "$RUNNER_TEMP/ytdown-artifact/." build/site/ytdown-test/
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
