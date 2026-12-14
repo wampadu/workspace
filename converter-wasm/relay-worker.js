@@ -62,6 +62,8 @@ export default {
       if (!(await env.RATE_LIMITER.limit({ key })).success) return refuse(429, 'Rate limit exceeded', cors);
     }
 
+    if (!['GET', 'HEAD', 'POST'].includes(request.method)) return refuse(405, 'Method not allowed', cors);
+
     let target;
     let headers;
     try {
