@@ -1,0 +1,46 @@
+name: Temporary WARP connectivity test
+on:
+  push:
+    branches: ['test/warp-connectivity']
+    paths: ['.github/workflows/warp-connectivity.yml']
+permissions:
+  contents: read
+jobs:
+  connectivity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Install official Linux client
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --max-time 20 https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cloudflare-warp
+          sudo systemctl start warp-svc
+          warp-cli --version
+      - name: Verify official connectivity endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'Baseline:'
+          curl -fsS --max-time 10 https://www.cloudflare.com/cdn-cgi/trace | grep '^warp='
+          timeout 30 warp-cli --accept-tos registration new
+          timeout 15 warp-cli --accept-tos mode proxy
+          timeout 15 warp-cli --accept-tos connect
+          for i in {1..8}; do
+            if curl -fsS --max-time 5 --proxy socks5h://127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace | grep '^warp=on$'; then
+              echo 'WARP connection: PASS'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'WARP connection: FAIL'
+          warp-cli status
+          exit 1
+      - name: Clean up registration
+        if: always()
+        run: |
+          timeout 10 warp-cli --accept-tos disconnect || true
+          timeout 10 warp-cli --accept-tos registration delete || true
