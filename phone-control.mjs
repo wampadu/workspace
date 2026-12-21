@@ -75,6 +75,13 @@ document.addEventListener('DOMContentLoaded', () => {
   screenStage.style.cssText='display:flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;min-width:0;min-height:0';
   view.style.display='block';
   view.style.overscrollBehavior='contain';
+  // Hide viewport scrollbars without disabling zoomed-screen scrolling.
+  view.id='phoneMirrorViewport';
+  view.style.scrollbarWidth='none';
+  view.style.msOverflowStyle='none';
+  const viewportScrollbarStyle=document.createElement('style');
+  viewportScrollbarStyle.textContent='#phoneMirrorViewport::-webkit-scrollbar{display:none;width:0;height:0}';
+  document.head.append(viewportScrollbarStyle);
   view.append(screenStage);screenStage.append(deviceFrame);deviceFrame.append(placeholder);
   deviceFrame.style.flex='none';deviceFrame.style.maxWidth='none';deviceFrame.style.maxHeight='none';
   let screenRatio=9/19.5,screenZoom='fit';
