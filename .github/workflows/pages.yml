@@ -256,6 +256,10 @@ jobs:
           p = Path('build/site/index.html')
           html = p.read_text(encoding='utf-8')
           assert 'id="taskInput"' in html
+          # The legacy habits panel was removed. Keep its saved settings, but do not render it.
+          legacy = "case 'habits':habits=normalizeHabits(v);renderHabits();break;case 'habitDay':habitDay=v;break;"
+          assert legacy in html, 'Legacy settings branch not found'
+          html = html.replace(legacy, "case 'habits':case 'habitDay':break;", 1)
           # The mail renderer contains its own literal </body> inside a JS string.
           # Insert only at the outer document's final closing body tag.
           before, closing, after = html.rpartition('</body>')
