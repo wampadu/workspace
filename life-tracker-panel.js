@@ -46,7 +46,7 @@
     toggle.title=active?'Show your saved notes':'Show Life Tracker';
     open.hidden=!active;
     host.hidden=!active;
-    if(active && !frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))frame.src=source+'?embed=workspace';
+    if(active && !frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))frame.src=source+'?embed=workspace&load='+Date.now();
   }
   toggle.addEventListener('click',()=>{mode=mode==='tracker'?'notes':'tracker';try{localStorage.setItem(pref,mode)}catch{}render()});
   new MutationObserver(()=>{if(mode==='tracker'&&!frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))render()}).observe(document.body,{attributes:true,attributeFilter:['class']});
