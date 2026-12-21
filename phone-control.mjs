@@ -337,7 +337,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const data=new Uint8Array(await r.arrayBuffer());current();
       await AdbScrcpyClient.pushServer(s.adb,new ReadableStream({start(c){c.enqueue(data);c.close();}}),DefaultServerPath);current();
       s.client=await AdbScrcpyClient.start(s.adb,DefaultServerPath,new AdbScrcpyOptions3_3_3({
-        video:true,videoCodec:'h264',audio:false,control:true,clipboardAutosync:true,maxSize:1080,maxFps:30,videoBitRate:4000000,stayAwake:false,cleanup:true,logLevel:'warn'
+        video:true,videoCodec:'h264',audio:false,control:true,clipboardAutosync:true,maxSize:2560,maxFps:30,videoBitRate:16000000,stayAwake:false,cleanup:true,logLevel:'warn'
       }));current();
       void s.client.output.pipeTo(new WritableStream({write(){}})).catch(()=>{});
       attachClipboard(s);
