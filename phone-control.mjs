@@ -70,10 +70,35 @@ document.addEventListener('DOMContentLoaded', () => {
   placeholder.textContent = 'Enable USB debugging on your Android phone, connect a data cable, then choose Connect USB and approve the request on your phone.';
   const deviceFrame=document.createElement('div');
   deviceFrame.style.cssText='position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff;max-width:100%;max-height:100%;border-radius:5px';
-  view.append(deviceFrame); deviceFrame.append(placeholder);
-  let screenRatio=9/19.5;
-  function fitScreen(){const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;const width=Math.min(w,h*screenRatio);deviceFrame.style.width=width+'px';deviceFrame.style.height=(width/screenRatio)+'px';}
-  new ResizeObserver(fitScreen).observe(view); fitScreen();
+  const screenStage=document.createElement('div');
+  screenStage.id='phoneScreenStage';
+  screenStage.style.cssText='display:flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;min-width:0;min-height:0';
+  view.style.display='block';
+  view.style.overscrollBehavior='contain';
+  view.append(screenStage);screenStage.append(deviceFrame);deviceFrame.append(placeholder);
+  deviceFrame.style.flex='none';deviceFrame.style.maxWidth='none';deviceFrame.style.maxHeight='none';
+  let screenRatio=9/19.5,screenZoom='fit';
+  const zoomSelect=document.createElement('select');
+  zoomSelect.id='phoneDisplayZoom';zoomSelect.setAttribute('aria-label','Phone display zoom');
+  zoomSelect.title='Fit shows the entire phone. Width or higher zoom enlarges text. Alt + mouse wheel scrolls the display viewport.';
+  zoomSelect.style.cssText='flex:none;font-size:10px;min-width:0;max-width:76px;padding:2px 3px;height:22px;color:inherit;background:var(--surface,#fff)';
+  for(const [value,label] of [['fit','Fit'],['width','Width'],['125','125%'],['150','150%'],['200','200%']]){
+    const option=document.createElement('option');option.value=value;option.textContent=label;zoomSelect.append(option);
+  }
+  function fitScreen(){
+    const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;
+    const fitted=Math.min(w,h*screenRatio);
+    const width=screenZoom==='fit'?fitted:screenZoom==='width'?w:fitted*Number(screenZoom)/100;
+    const height=width/screenRatio;
+    deviceFrame.style.width=width+'px';deviceFrame.style.height=height+'px';
+    screenStage.style.width=Math.max(w,width)+'px';screenStage.style.height=Math.max(h,height)+'px';
+  }
+  zoomSelect.onchange=()=>{
+    screenZoom=zoomSelect.value;view.style.overflow=screenZoom==='fit'?'hidden':'auto';
+    fitScreen();view.scrollTop=0;view.scrollLeft=0;
+  };
+  for(const event of ['click','pointerdown','mousedown','touchstart','keydown'])zoomSelect.addEventListener(event,e=>e.stopPropagation());
+  new ResizeObserver(fitScreen).observe(view);fitScreen();
   const nav = document.createElement('div');
   nav.style.cssText = 'display:flex;gap:3px;align-items:center;justify-content:center;flex-wrap:wrap;min-width:0';
   const drawer=document.createElement('details');drawer.id='phoneControlsDrawer';drawer.open=false;
@@ -81,7 +106,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const summary=document.createElement('summary');summary.style.cssText='display:flex;align-items:center;gap:6px;cursor:pointer;list-style:none;padding:3px 4px;min-height:23px;box-sizing:border-box;font-size:11px;user-select:none';
   const toggleLabel=document.createElement('span');toggleLabel.textContent='▲ Controls';toggleLabel.style.cssText='white-space:nowrap;font-size:11px;flex-shrink:0';
   drawer.addEventListener('toggle',()=>{toggleLabel.textContent=drawer.open?'▼ Controls':'▲ Controls';fitScreen();});
-  summary.append(status,toggleLabel);drawer.append(summary);
+  summary.append(status,zoomSelect,toggleLabel);drawer.append(summary);
   const drawerBody=document.createElement('div');drawerBody.style.cssText='display:grid;gap:4px;padding:3px 2px 5px';
   const notice=document.createElement('div');notice.textContent='USB · Local control · Approved computers only.';notice.style.cssText='font-size:10px;text-align:center;opacity:.75';
   drawerBody.append(nav,toolbar,notice);drawer.append(drawerBody);ui.append(drawer);
@@ -293,6 +318,7 @@ document.addEventListener('DOMContentLoaded', () => {
     wirelessButton.disabled=busy||stopping||!!active;
     disconnect.disabled=stopping||(!busy&&!active&&!wirelessFrame);
     controls.forEach(b=>b.disabled=!active?.client?.controller||busy||stopping);
+    zoomSelect.disabled=!active?.client?.controller||busy||stopping;
     clipboardToggle.textContent=active?.clipboardEnabled?'Clipboard: on':'Clipboard: off';
     clipboardToggle.setAttribute('aria-pressed',String(!!active?.clipboardEnabled));
     copyPhone.disabled=pastePhone.disabled=!clipboardReady(active);
@@ -311,7 +337,7 @@ document.addEventListener('DOMContentLoaded', () => {
   async function stop(message='Disconnected.') {
     ++generation; const s=active; active=null; busy=false; stopping=true;
     inputChain=Promise.resolve(); text.value=''; updateButtons();
-    placeholder.hidden=false; screenRatio=9/19.5;fitScreen();
+    placeholder.hidden=false;screenRatio=9/19.5;screenZoom='fit';zoomSelect.value='fit';view.style.overflow='hidden';fitScreen();
     status.textContent=message;
     await cleanup(s);
     stopping=false;
@@ -346,10 +372,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const decoder=new WebCodecsVideoDecoder({codec:video.metadata.codec,renderer});s.decoder=decoder;
       const canvas=renderer.canvas;s.canvas=canvas;
       canvas.tabIndex=0;canvas.setAttribute('aria-label','Live phone screen');
-      canvas.style.cssText='display:block;width:100%;height:100%;max-width:100%;max-height:100%;touch-action:none;outline-offset:-2px;object-fit:contain;background:#fff';
+      canvas.style.cssText='display:block;width:100%;height:100%;max-width:100%;max-height:100%;touch-action:none;outline-offset:-2px;object-fit:contain;image-rendering:auto;background:#fff';
       placeholder.hidden=true;deviceFrame.append(canvas);fitScreen();bindInput(s,canvas);
       busy=false;updateButtons();drawer.open=false;status.textContent='Connected over USB · waiting for video.';
-      decoder.sizeChanged(()=>{if(active===s){if(decoder.width&&decoder.height){screenRatio=decoder.width/decoder.height;fitScreen();}status.textContent='USB connected';}});
+      decoder.sizeChanged(()=>{if(active===s){if(decoder.width&&decoder.height){screenRatio=decoder.width/decoder.height;fitScreen();}status.textContent=decoder.width&&decoder.height?'USB · '+decoder.width+'×'+decoder.height:'USB connected';}});
       void video.stream.pipeTo(decoder.writable,{signal:s.abort.signal}).then(()=>{if(active===s)void stop('Screen stream ended.');}).catch(e=>{if(active===s)void stop('Screen stream stopped: '+(e?.name||'Error'));});
       void s.client.exited.then(()=>{if(active===s)void stop('Phone disconnected or screen server exited.');}).catch(()=>{if(active===s)void stop('Phone connection closed.');});
       void s.adb.disconnected.then(()=>{if(active===s)void stop('USB disconnected.');}).catch(()=>{if(active===s)void stop('USB connection closed.');});
@@ -495,7 +521,7 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;e.preventDefault();touch(e,2);});
     const release=e=>{if(pointer!==e.pointerId)return;touch(e,1);pointer=null;};
     canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
-    canvas.addEventListener('wheel',e=>{const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
+    canvas.addEventListener('wheel',e=>{if(e.altKey&&screenZoom!=='fit')return;const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
     canvas.addEventListener('paste',e=>{
       if(!clipboardReady(s))return;
       const value=e.clipboardData?.getData('text/plain');
