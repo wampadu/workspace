@@ -511,6 +511,21 @@ document.addEventListener('DOMContentLoaded', () => {
     // Always drain the stream, even with sharing disabled, to avoid backpressure.
     void session.client.clipboard.pipeTo(new WritableStream({write(value){receivePhoneClipboard(session,value)}}),{signal:session.abort.signal}).catch(()=>{if(clipboardReady(session))status.textContent='Phone clipboard stream unavailable.';});
   }
+  // Pan the zoomed mirror first, then forward any remaining wheel movement to Android.
+  // Android's internal scroll position is not exposed by the video stream.
+  function mirrorWheel(view,event,zoom){
+    const unit=event.deltaMode===1?16:event.deltaMode===2?Math.max(1,view.clientHeight):1;
+    let x=event.deltaX*unit,y=event.deltaY*unit;
+    if(event.shiftKey&&!x&&y){x=y;y=0;}
+    if(zoom==='fit')return {x,y};
+    const left=view.scrollLeft,top=view.scrollTop;
+    const maxX=Math.max(0,view.scrollWidth-view.clientWidth),maxY=Math.max(0,view.scrollHeight-view.clientHeight);
+    const clamp=(value,max)=>Math.min(max,Math.max(0,value));
+    view.scrollLeft=clamp(left+x,maxX);
+    view.scrollTop=clamp(top+y,maxY);
+    if(event.altKey)return {x:0,y:0};
+    return {x:x-(view.scrollLeft-left),y:y-(view.scrollTop-top)};
+  }
   function bindInput(s,canvas){
     let pointer=null;
     function pos(e){
@@ -528,7 +543,14 @@ document.addEventListener('DOMContentLoaded', () => {
     canvas.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;e.preventDefault();touch(e,2);});
     const release=e=>{if(pointer!==e.pointerId)return;touch(e,1);pointer=null;};
     canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
-    canvas.addEventListener('wheel',e=>{if(e.altKey&&screenZoom!=='fit')return;const p=pos(e);if(!p)return;e.preventDefault();const cap=x=>Math.max(-1,Math.min(1,x));void send(c=>c.injectScroll({...p,scrollX:cap(-e.deltaX/100),scrollY:cap(-e.deltaY/100),buttons:0}));},{passive:false});
+    canvas.addEventListener('wheel',e=>{
+      if(e.ctrlKey||e.metaKey)return;
+      const p=pos(e);if(!p)return;
+      e.preventDefault();
+      const {x,y}=mirrorWheel(view,e,screenZoom);
+      const cap=v=>Math.max(-1,Math.min(1,v));
+      if(Math.abs(x)>0.99||Math.abs(y)>0.99)void send(c=>c.injectScroll({...p,scrollX:cap(-x/100),scrollY:cap(-y/100),buttons:0}));
+    },{passive:false});
     canvas.addEventListener('paste',e=>{
       if(!clipboardReady(s))return;
       const value=e.clipboardData?.getData('text/plain');
