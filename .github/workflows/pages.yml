@@ -248,6 +248,17 @@ jobs:
           ffprobe -v error -show_entries stream=codec_type,codec_name -of json "$RUNNER_TEMP/fixture-merged.mp4" > "$RUNNER_TEMP/fixture-probe.json"
           node -e 'const p=require(process.argv[1]);if(!p.streams.some(s=>s.codec_type==="video"&&s.codec_name==="h264")||!p.streams.some(s=>s.codec_type==="audio"&&s.codec_name==="aac"))process.exit(1);console.log("Verified H.264 video and AAC audio in merged MP4: PASS")' "$RUNNER_TEMP/fixture-probe.json"
           cp -a "$stage/." "$GITHUB_WORKSPACE/build/site/ytdown-test/"
+      - name: Add responsive Life Tracker workspace panel
+        run: |
+          cp life-tracker-panel.js build/site/life-tracker-panel.js
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('build/site/index.html')
+          html = p.read_text(encoding='utf-8')
+          assert 'id="taskInput"' in html
+          html = html.replace('</body>', '<script defer src="life-tracker-panel.js?v=1"></script></body>', 1)
+          p.write_text(html, encoding='utf-8')
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
