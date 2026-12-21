@@ -260,8 +260,8 @@ jobs:
           # Insert only at the outer document's final closing body tag.
           before, closing, after = html.rpartition('</body>')
           assert closing and after.strip().lower() == '</html>', 'Outer document closing body missing'
-          html = before + '<script defer src="life-tracker-panel.js?v=2"></script>' + closing + after
-          assert html.rfind('life-tracker-panel.js?v=2') > html.rfind('})();</script>')
+          html = before + '<script defer src="life-tracker-panel.js?v=3"></script>' + closing + after
+          assert html.rfind('life-tracker-panel.js?v=3') > html.rfind('})();</script>')
           p.write_text(html, encoding='utf-8')
           PY
       - uses: actions/upload-pages-artifact@v3

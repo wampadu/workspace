@@ -9,7 +9,7 @@
   const clear = notes.querySelector('#clearDone');
   const frame = document.createElement('iframe');
   frame.id = 'lifeTrackerFrame';
-  frame.title = 'Life Tracker';
+  frame.title = 'Tracker';
   frame.setAttribute('allow','clipboard-read; clipboard-write');
   const host = document.createElement('div');
   host.className='life-tracker-frame-host';
@@ -41,12 +41,12 @@
   function render(){
     const active=mode==='tracker';
     notes.classList.toggle('life-tracker-mode',active);
-    heading.innerHTML=active?'<span class="symbol" aria-hidden="true">▥</span> Life Tracker':originalHeading;
-    toggle.textContent=active?'Notes':'Life Tracker';
+    heading.innerHTML=active?'<span class="symbol" aria-hidden="true">▥</span> Tracker':originalHeading;
+    toggle.textContent=active?'Notes':'Tracker';
     toggle.title=active?'Show your saved notes':'Show Life Tracker';
     open.hidden=!active;
     host.hidden=!active;
-    if(active && !frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))frame.src=source;
+    if(active && !frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))frame.src=source+'?embed=workspace';
   }
   toggle.addEventListener('click',()=>{mode=mode==='tracker'?'notes':'tracker';try{localStorage.setItem(pref,mode)}catch{}render()});
   new MutationObserver(()=>{if(mode==='tracker'&&!frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))render()}).observe(document.body,{attributes:true,attributeFilter:['class']});
