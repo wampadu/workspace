@@ -41,7 +41,7 @@
   function render(){
     const active=mode==='tracker';
     notes.classList.toggle('life-tracker-mode',active);
-    heading.innerHTML=active?'<span class="symbol" aria-hidden="true">▥</span> Tracker':originalHeading;
+    heading.innerHTML=active?`<img src="${source}icons/journey-64.png" width="18" height="18" alt="" style="border-radius:5px;vertical-align:middle;margin-right:4px"> Tracker`:originalHeading;
     toggle.textContent=active?'Notes':'Tracker';
     toggle.title=active?'Show your saved notes':'Show Life Tracker';
     open.hidden=!active;
