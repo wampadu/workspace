@@ -266,6 +266,11 @@ jobs:
           assert closing and after.strip().lower() == '</html>', 'Outer document closing body missing'
           html = before + '<script defer src="life-tracker-panel.js?v=4"></script>' + closing + after
           assert html.rfind('life-tracker-panel.js?v=4') > html.rfind('})();</script>')
+          # Reset the local Workspace screen-lock code without changing backend authentication.
+          import re
+          lock_pattern = r"(if\(hex!==')[0-9a-f]{64}('\)\{\$\('workspaceLockError'\))"
+          html, lock_count = re.subn(lock_pattern, lambda m: m.group(1) + '7307ed07ee5eb89f3ad7f0a981478c899aeb8ff38abc103283c0adb95b0b526e' + m.group(2), html)
+          assert lock_count == 1, 'Workspace screen-lock validation marker missing or ambiguous'
           p.write_text(html, encoding='utf-8')
           PY
       - uses: actions/upload-pages-artifact@v3
