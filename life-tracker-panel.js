@@ -48,7 +48,16 @@
     host.hidden=!active;
     if(active && !frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))frame.src=source+'?embed=workspace&load='+Date.now();
   }
-  toggle.addEventListener('click',()=>{mode=mode==='tracker'?'notes':'tracker';try{localStorage.setItem(pref,mode)}catch{}render()});
+  function refreshTracker(){
+    if(mode!=='tracker'||document.hidden||document.body.classList.contains('workspace-locked')||!frame.hasAttribute('src'))return;
+    frame.contentWindow?.postMessage({type:'workspace:tracker-refresh'},new URL(source).origin);
+  }
+  frame.addEventListener('load',refreshTracker);
+  window.addEventListener('focus',refreshTracker);
+  window.addEventListener('online',refreshTracker);
+  window.addEventListener('pageshow',refreshTracker);
+  document.addEventListener('visibilitychange',refreshTracker);
+  toggle.addEventListener('click',()=>{mode=mode==='tracker'?'notes':'tracker';try{localStorage.setItem(pref,mode)}catch{}render();refreshTracker()});
   new MutationObserver(()=>{if(mode==='tracker'&&!frame.hasAttribute('src')&&!document.body.classList.contains('workspace-locked'))render()}).observe(document.body,{attributes:true,attributeFilter:['class']});
   render();
 })();
